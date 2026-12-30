@@ -20,8 +20,8 @@ pairing code shown in the helper's window.
 
 If the phone can't find this PC, run allow-phone.bat once and accept the
 Windows prompt. It lets devices on your own network reach the helper, and
-nothing else. Then start helper.bat again. If you move this folder, run it
-again. You can also type the address shown in the helper's window.
+nothing else. Keep Windows Firewall on. If you move this folder, run it again.
+You can also type the address shown in the helper's window.
 
 WHAT IS RECORDED
 Full laps only. Out laps, laps through the pits and restarted laps are
