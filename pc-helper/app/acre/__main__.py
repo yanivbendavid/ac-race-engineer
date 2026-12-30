@@ -1,4 +1,4 @@
-"""Run the helper:  python -m acre [run|check|forget-phones]"""
+"""Run the helper:  python -m acre [run|check|report|forget-phones]"""
 import argparse
 import json
 import os
@@ -8,7 +8,8 @@ import time
 import traceback
 from pathlib import Path
 
-from . import VERSION, cm, content
+from . import VERSION, cm, content, report
+from .analysis import AnalysisError
 from .recorder import Recorder
 from .server import PORT, Pairing, Server, addresses, discovery, make_handler
 from .service import Service
@@ -57,7 +58,7 @@ def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace", line_buffering=True)
     ap = argparse.ArgumentParser(prog="acre")
-    ap.add_argument("command", nargs="?", default="run", choices=("run", "check", "forget-phones"))
+    ap.add_argument("command", nargs="?", default="run", choices=("run", "check", "report", "forget-phones"))
     ap.add_argument("--game", help="Assetto Corsa folder, if it isn't found")
     ap.add_argument("--sessions", help="Content Manager's Progress\\Sessions folder, if it isn't found")
     ap.add_argument("--port", type=int, default=PORT)
@@ -78,6 +79,18 @@ def main():
         return 0
 
     service = Service(store, cont, sess)
+    if a.command == "report":
+        private = (Path.home(), home, game, sess.dir)
+        try:
+            try:
+                where = report.write(service, Path(__file__).resolve().parents[2], private)
+            except OSError:
+                where = report.write(service, home, private)
+        except AnalysisError as e:
+            print(e)
+            return 1
+        print(f"Saved: {where}\nIt holds your latest laps and the track's ideal line, and no names or folders.")
+        return 0
     st = service.status()
     print(f"AC Race Engineer {VERSION}\n")
     print(f"  Assetto Corsa      {game if game and (Path(game) / 'content').is_dir() else 'NOT FOUND. Start once with: helper.bat --game \"D:\\path\\to\\assettocorsa\"'}")

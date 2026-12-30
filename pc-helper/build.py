@@ -13,6 +13,6 @@ with zipfile.ZipFile(sys.argv[1]) as py, zipfile.ZipFile(sys.argv[2], "w", zipfi
         out.writestr(top + "python/" + i.filename, data)
     for f in sorted((root / "app").rglob("*.py")):
         out.write(f, top + f.relative_to(root).as_posix())
-    for bat in ("helper.bat", "allow-phone.bat"):
+    for bat in ("helper.bat", "allow-phone.bat", "make-report.bat"):
         out.write(root / bat, top + bat)
     out.writestr(top + "README.txt", (root / "README.txt").read_text().replace("\n", "\r\n"))

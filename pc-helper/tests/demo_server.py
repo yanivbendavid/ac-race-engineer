@@ -72,4 +72,19 @@ if a.code:
 print("Pairing code", pair.code, "port", a.port, flush=True)
 threading.Thread(target=server.discovery, args=(a.port, threading.Event()), daemon=True).start()
 svc = Service(store, content.Content(root), cm.Sessions(root / "Sessions"), rec)
+live = Recorder(lambda lap: None)
+
+
+def keep_driving():
+    drv, n = G.Driver(pts, slip), 0
+    while True:
+        t0 = time.time()
+        for f in drv.frames(n, times[0]):
+            time.sleep(max(0, t0 + f["iCurrentTime"] / 1000 - time.time()))
+            live.feed(G.frame(f))
+        n += 1
+
+
+threading.Thread(target=keep_driving, daemon=True).start()
+svc.recorder = live
 server.Server(("0.0.0.0", a.port), server.make_handler(svc, store, pair)).serve_forever()

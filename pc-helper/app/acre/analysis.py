@@ -333,10 +333,19 @@ def _measure(tr, prev_end, a, b, stop, ds):
 
 
 KEEP_S = .03
+COAST_S = .25
 
 
-def _fix(me, ref, entry, exit_, ds):
-    """One change, taken from whichever half of the corner costs more."""
+def _coast(tr, a, b):
+    """Seconds spent on neither pedal between two stations."""
+    return sum(tr.t[i + 1] - tr.t[i] for i in range(a, b) if tr.gas[i] < .05 and tr.brake[i] < .05)
+
+
+def _fix(me, ref, entry, exit_, ds, before=0.0, after=0.0):
+    """One change, taken from whichever half of the corner costs more.
+
+    before, after: extra seconds of coasting before the brakes and after them.
+    """
     if entry + exit_ < KEEP_S:
         return "keep", "Keep this"
     brake = (ref["brake"] - me["brake"]) * ds if me["brake"] is not None and ref["brake"] is not None else 0
@@ -345,6 +354,8 @@ def _fix(me, ref, entry, exit_, ds):
     if me["brake"] is not None and ref["brake"] is None and entry > KEEP_S:
         return "brake", "Take this without braking"
     ins = []
+    if before >= COAST_S:
+        ins.append(("coast", f"Stay flat to the braking point, the car coasts for {before:.1f} s"))
     if brake >= 6:
         ins.append(("brake", f"Brake {brake:.0f} m later"))
     if slow >= 2:
@@ -356,6 +367,8 @@ def _fix(me, ref, entry, exit_, ds):
     outs = [("throttle", f"Full throttle {late:.0f} m earlier")] if late >= 6 else []
     if slow >= 2:
         outs.append(("apex", f"Carry {slow:.0f} km/h more at the apex"))
+    if after >= COAST_S:
+        (outs if exit_ > entry else ins).append(("coast", f"Shorten the coast after braking by {after:.1f} s"))
     order = outs + ins if exit_ > entry else ins + outs
     if order:
         return order[0]
@@ -378,10 +391,15 @@ def compare(line, me, ref, sections=()):
         stop = found[i + 1][0] if i + 1 < len(found) else n
         ms.append((_measure(me, prev, a, b, stop, ds), _measure(ref, prev, a, b, stop, ds)))
         prev = b
-    # Zones meet just before whoever brakes first, so they add up to the lap.
+    # Zones meet just before whoever slows down first, so they add up to the lap.
     cuts = [0]
     for i in range(1, len(found)):
-        starts = [m["brake"] for m in ms[i] if m["brake"] is not None] + [found[i][0]]
+        starts = []
+        for tr, m in zip((me, ref), ms[i]):
+            j = found[i][0] if m["brake"] is None else min(m["brake"], found[i][0])
+            while j > found[i - 1][1] and tr.gas[j - 1] < .05:   # back to where the driver lifted
+                j -= 1
+            starts.append(j)
         cuts.append(max(found[i - 1][1], min(starts) - round(15 / ds)))
     cuts.append(n)
     dist = lambda i: None if i is None else round(i * ds)
@@ -391,16 +409,20 @@ def compare(line, me, ref, sections=()):
         z0, z1 = cuts[i], cuts[i + 1]
         mid = min(max(r["apex"], z0), z1)
         entry, exit_ = delta[mid] - delta[z0], delta[z1] - delta[mid]
-        kind, text = _fix(m, r, entry, exit_, ds)
-        side = lambda q: {"brake_m": dist(q["brake"]), "peak_brake": round(q["peak_brake"], 2),
+        coast = []
+        for tr, q in ((me, m), (ref, r)):
+            on = z0 if q["brake"] is None else min(max(q["brake"], z0), z1)
+            coast.append((_coast(tr, z0, on), _coast(tr, on, z1)))
+        kind, text = _fix(m, r, entry, exit_, ds, coast[0][0] - coast[1][0], coast[0][1] - coast[1][1])
+        side = lambda q, c: {"coast_s": round(sum(c), 2), "brake_m": dist(q["brake"]), "peak_brake": round(q["peak_brake"], 2),
                           "min_kmh": round(q["min_kmh"]), "full_throttle_m": dist(q["throttle"]),
                           "entry_kmh": q["entry_kmh"] and round(q["entry_kmh"]),
                           "apex_m": dist(q["apex"]), "offset_m": round(q["offset_m"], 1)}
         corners.append({"index": i, "name": name, "from_m": dist(z0), "to_m": dist(z1),
                         "loss_s": round(entry + exit_, 3), "entry_loss_s": round(entry, 3),
                         "exit_loss_s": round(exit_, 3), "fix_kind": kind, "fix": text,
-                        "you": side(m), "reference": side(r)})
-    return delta, corners
+                        "you": side(m, coast[0]), "reference": side(r, coast[1])})
+    return delta, corners, cuts
 
 
 def sector_losses(me, delta):
@@ -411,7 +433,7 @@ def sector_losses(me, delta):
 
 
 def report(line, me, ref, sections=()):
-    delta, corners = compare(line, me, ref, sections)
+    delta, corners, _ = compare(line, me, ref, sections)
     n, k0 = line.n, me.k0
     r1 = lambda a, d=1: [round(x, d) for x in a]
     ix = [(k0 + i) % n for i in range(n)]
@@ -426,3 +448,58 @@ def report(line, me, ref, sections=()):
         if line.left else None,
         "sectors": sector_losses(me, delta), "corners": corners,
         "ranked": [c["index"] for c in sorted(corners, key=lambda c: -c["loss_s"])]}
+
+
+# ---- several laps ----------------------------------------------------------
+
+def _median(a):
+    a = sorted(a)
+    m = len(a) // 2
+    return a[m] if len(a) % 2 else (a[m - 1] + a[m]) / 2
+
+
+class LapSet:
+    """Laps of one car and track, cut into the same corner zones."""
+
+    def __init__(self, line, ideal, traces, sections=()):
+        """traces: {lap id: LapTrace}, the lap to take the corners from first."""
+        self.corners, self.times, cuts, base = {}, {}, {}, None
+        n = line.n
+        for i, tr in traces.items():
+            _, corners, cut = compare(line, tr, ideal.trace(line, tr.k0), sections)
+            names = [c["name"] for c in corners]
+            if base is None:
+                base, self.names = tr.k0, names
+            if names != self.names:
+                continue
+            shift = (tr.k0 - base + n // 2) % n - n // 2
+            self.corners[i], cuts[i] = corners, [c + shift for c in cut]
+        # Each zone starts before whoever brakes first, so early braking counts in its own corner.
+        self.cuts = [min(c) for c in zip(*cuts.values())]
+        for i in self.corners:
+            tr = traces[i]
+            shift = (tr.k0 - base + n // 2) % n - n // 2
+            at = [0.0, *(tr.t[min(n, max(0, c - shift))] for c in self.cuts[1:-1]), tr.t[-1]]
+            self.times[i] = [b - a for a, b in zip(at, at[1:])]
+
+    def best_corners_s(self):
+        return sum(min(z) for z in zip(*self.times.values()))
+
+    def habits(self, ids, least=.05, top=3):
+        """Corners that cost time on a typical lap, the most expensive first."""
+        ids = [i for i in ids if i in self.corners]
+        out = []
+        for k, name in enumerate(self.names):
+            loss = {i: self.corners[i][k]["loss_s"] for i in ids}
+            hit = [i for i in ids if loss[i] >= least]
+            typical = _median(list(loss.values()))
+            if typical < least or 2 * len(hit) <= len(ids):
+                continue
+            kinds = [self.corners[i][k]["fix_kind"] for i in hit]
+            kind = max(dict.fromkeys(kinds), key=kinds.count)
+            show = min((i for i in hit if self.corners[i][k]["fix_kind"] == kind),
+                       key=lambda i: abs(loss[i] - typical))
+            out.append({"corner": name, "corner_index": k, "laps": len(hit), "of": len(ids),
+                        "typical_loss_s": round(typical, 3), "fix_kind": kind,
+                        "fix": self.corners[show][k]["fix"], "lap_id": show})
+        return sorted(out, key=lambda h: -h["typical_loss_s"])[:top]

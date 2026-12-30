@@ -15,6 +15,7 @@ import java.io.File
 enum class Tab { Home, Laps, Stats, Pc }
 
 sealed interface Screen {
+    data object Live : Screen
     data class Session(val id: String) : Screen
     data class LapMap(val lapId: Int, val best: Boolean = false) : Screen
     data class Coach(val lapId: Int, val corner: Int, val best: Boolean = false) : Screen
@@ -75,6 +76,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             if (analyses.size > 4) analyses.remove(analyses.keys.first())
         }
     }
+
+    suspend fun live(): Live = guarded { p, t -> client.live(p, t) }
 
     suspend fun setGoal(lapId: Int, corner: Int) = guarded { p, t -> client.setGoal(p, t, lapId, corner) }
 

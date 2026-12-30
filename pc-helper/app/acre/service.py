@@ -4,10 +4,12 @@ import time
 from collections import OrderedDict, defaultdict
 
 from . import VERSION, cm
-from .analysis import AnalysisError, Grip, Ideal, LapTrace, Line, report
+from .analysis import AnalysisError, Grip, Ideal, LapSet, LapTrace, Line, _interp, _median, report
 from .shm import SESSION_NAMES
 
 GRIP_LAPS = 5
+RECENT_LAPS = 10
+SLOW = 1.07   # laps slower than this times the best were not pushed
 
 
 class NotFound(Exception):
@@ -19,6 +21,7 @@ class Service:
         self.store, self.content, self.sessions, self.recorder = store, content, sessions, recorder
         self.lock = threading.Lock()   # one analysis at a time; results are cached
         self.lines, self.ideals, self.reports = {}, {}, OrderedDict()
+        self.traces, self.pace = OrderedDict(), None
 
     # -- names
     def _named(self, d):
@@ -87,6 +90,84 @@ class Service:
             self.ideals[key] = Ideal(line, grip, top[0]["time_ms"])
         return key[1], self.ideals[key]
 
+    def _trace(self, line, lap):
+        if lap["id"] not in self.traces:
+            self.traces[lap["id"]] = LapTrace(line, self.store.lap_data(lap["id"]), lap["time_ms"])
+            while len(self.traces) > 40:
+                self.traces.popitem(last=False)
+        return self.traces[lap["id"]]
+
+    def _lap_set(self, combo, laps):
+        """Leaves out laps that can't be compared; the first one sets the corners."""
+        line = self._line(*combo[1:])
+        _, ideal = self._ideal(line, combo)
+        traces = {}
+        for l in laps:
+            try:
+                traces[l["id"]] = self._trace(line, l)
+            except AnalysisError:
+                continue
+        if not traces:
+            raise AnalysisError("None of these laps can be compared with the ideal line.")
+        return LapSet(line, ideal, traces, self.content.sections(*combo[1:]))
+
+    def _pushed(self, combo, since=0.0):
+        """(best clean lap, recent clean laps at a proper pace), newest first."""
+        top = self.store.quickest(combo)
+        if not top or top[0]["cuts"]:
+            return None, []
+        rows = [l for l in self.store.laps(combo, 200)
+                if not l["cuts"] and l["time_ms"] <= top[0]["time_ms"] * SLOW and l["started"] > since]
+        return top[0], rows[:RECENT_LAPS]
+
+    def coach(self):
+        """What several laps have in common, and whether the goal worked."""
+        rows, laps = self.sessions.all(), self.store.laps(limit=1)
+        src = rows[0] if rows else laps[0] if laps else None
+        out = {"focus": None, "goal_result": self._goal_result()}
+        if not src:
+            return out
+        combo = (src["car"], src["track"], src["layout"])
+        f = out["focus"] = self._named(dict(zip(("car", "track", "layout"), combo))) | {
+            "laps_used": 0, "habits": [], "best_ms": None, "best_corners_ms": None, "note": None}
+        best, recent = self._pushed(combo)
+        if len(recent) < 3:
+            f["note"] = "Drive 3 clean laps here with the helper running to see your habits."
+            return out
+        try:
+            with self.lock:
+                quick = [l for l in self.store.quickest(combo, GRIP_LAPS) if not l["cuts"]]
+                s = self._lap_set(combo, [best, *quick, *recent])
+            used = [l["id"] for l in recent if l["id"] in s.corners]
+            if len(used) < 3:
+                raise AnalysisError("Too few of your recent laps can be compared.")
+            f |= {"laps_used": len(used), "habits": s.habits(used)}
+            if best["id"] in s.times:
+                f |= {"best_ms": best["time_ms"], "best_corners_ms": round(s.best_corners_s() * 1000)}
+        except AnalysisError as e:
+            f["note"] = str(e)
+        return out
+
+    def _goal_result(self):
+        g = self.store.goal()
+        old = g and g["lap_id"] and self.store.lap(g["lap_id"])
+        if not old:
+            return None
+        combo = (g["car"], g["track"], g["layout"])
+        _, since = self._pushed(combo, g["created"])
+        if not since:
+            return {"laps": 0, "gain_s": None}
+        try:
+            with self.lock:
+                s = self._lap_set(combo, [old, *since])
+        except AnalysisError:
+            return None
+        times = [s.times[l["id"]] for l in since if l["id"] in s.times]
+        k = g["corner_index"]
+        if old["id"] not in s.times or not times or k is None or k >= len(s.names) or s.names[k] != g["corner"]:
+            return None
+        return {"laps": len(times), "gain_s": round(s.times[old["id"]][k] - _median([t[k] for t in times]), 3)}
+
     def analyse(self, lap_id, against="ideal"):
         lap = self.store.lap(lap_id)
         if not lap:
@@ -101,13 +182,13 @@ class Service:
                 ids = (other["id"],)
             key = (lap_id, against, ids)
             if key not in self.reports:
-                me = LapTrace(line, self.store.lap_data(lap_id), lap["time_ms"])
+                me = self._trace(line, lap)
                 if against == "ideal":
                     ref = ideal.trace(line, me.k0)
                     info = {"kind": "ideal", "estimated": True, "from_laps": len(ids),
                             "adjusted_to_best": ideal.adjusted}
                 else:
-                    ref = LapTrace(line, self.store.lap_data(other["id"]), other["time_ms"])
+                    ref = self._trace(line, other)
                     info = {"kind": "best", "estimated": False, "lap_id": other["id"]}
                 self.reports[key] = report(line, me, ref, self.content.sections(*combo[1:])) | {
                     "compared_with": info}
@@ -187,11 +268,34 @@ class Service:
                 "cars": [{"car": c, "car_name": self.content.car_name(c), "km": round(m / 1000)}
                          for c, m in sorted(cars.items(), key=lambda t: -t[1])[:10]]}
 
+    def _pace(self, combo):
+        """The best lap as distance round the track against time."""
+        top = self.store.quickest(combo)
+        if not top:
+            return None
+        if self.pace is None or self.pace[0] != top[0]["id"]:
+            d, pos, t = self.store.lap_data(top[0]["id"]), [], []
+            for p, s in zip(d["pos"], d["t"]):
+                # The first samples can still read as the end of the lap before.
+                if (not pos and p < .5) or (pos and p > pos[-1]):
+                    pos.append(p)
+                    t.append(s)
+            self.pace = (top[0]["id"], top[0]["time_ms"], pos, t)
+        return self.pace
+
     def live(self):
         f = self.recorder.live if self.recorder else None
         if not f or f.status != 2:
             return {"driving": False}
-        return {"driving": True, "car": f.car, "track": f.track, "layout": f.layout, "lap": f.laps + 1,
-                "time_ms": f.t_ms, "last_ms": f.last_ms, "pos": round(f.pos, 4), "x": round(f.x, 1),
-                "y": round(f.z, 1), "kmh": round(f.speed * 3.6), "gas": round(f.gas, 2),
-                "brake": round(f.brake, 2), "gear": f.gear}
+        combo, gap = (f.car, f.track, f.layout), None
+        p, g = self._pace(combo), self.store.goal()
+        if p and p[2] and p[2][0] <= f.pos <= p[2][-1] and not f.in_pit:
+            gap = round(f.t_ms / 1000 - _interp(p[2], p[3], f.pos), 2)
+            if abs(gap) > 60:
+                gap = None
+        mine = g and (g["car"], g["track"], g["layout"]) == combo
+        return {"driving": True, "lap": f.laps + 1, "time_ms": f.t_ms, "last_ms": f.last_ms or None,
+                "in_pit": f.in_pit, "kmh": round(f.speed * 3.6), "gear": f.gear, "gap_s": gap,
+                "best_ms": p[1] if p else None,
+                "goal": {"corner": g["corner"], "fix": g["fix"]} if mine else None} | self._named(
+                    dict(zip(("car", "track", "layout"), combo)))

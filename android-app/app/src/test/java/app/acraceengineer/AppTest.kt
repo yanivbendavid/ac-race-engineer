@@ -56,6 +56,9 @@ class AppTest {
         }
     }
 
+    private fun staysOn(v: android.view.View = ui.activity.window.decorView): Boolean =
+        v.keepScreenOn || v is android.view.ViewGroup && (0 until v.childCount).any { staysOn(v.getChildAt(it)) }
+
     private fun pair() {
         tap("Enter PC address instead")
         ui.onNodeWithContentDescription("PC address").performTextInput(server!!)
@@ -70,7 +73,10 @@ class AppTest {
     @Test fun everyScreen() {
         shot("1-connect")
         pair()
+        wait("Your habits at")
         shot("2-home")
+        ui.onNodeWithText("Your best corners added up").performScrollTo()
+        shot("2-home-habits")
         tap("Review best lap")
         wait("Ideal time estimated")
         shot("3-map")
@@ -103,7 +109,21 @@ class AppTest {
         wait("Compared with your best recorded lap")
         ui.activityRule.scenario.onActivity { it.app.back() }
         wait("Next goal: ${corner.name}")
+        wait("Drive a clean lap to see your progress")
         shot("2-home-goal")
+        ui.onNode(hasText("Live screen") and hasClickAction()).performScrollTo().performClick()
+        wait("Seconds to your best lap")
+        wait("Goal: ${corner.name}")
+        assertEquals(true, staysOn())
+        shot("9-live")
+        RuntimeEnvironment.setQualifiers("w915dp-h412dp-land-xhdpi")
+        ui.activityRule.scenario.onActivity { it.onConfigurationChanged(it.resources.configuration) }
+        shot("9-live-wide")
+        RuntimeEnvironment.setQualifiers("w412dp-h915dp-port-xhdpi")
+        ui.activityRule.scenario.onActivity { it.onConfigurationChanged(it.resources.configuration) }
+        ui.onNodeWithContentDescription("Back").performClick()
+        wait("Next goal")
+        assertEquals(false, staysOn())
 
         tap("Laps")
         wait("Recorded laps")

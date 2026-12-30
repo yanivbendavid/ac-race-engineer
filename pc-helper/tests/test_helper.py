@@ -159,7 +159,7 @@ class EndToEnd(unittest.TestCase):
         cls.store = Store(root / "laps.db")
         cls.sessions = root / "Sessions"
         rec = Recorder(cls.store.add_lap)
-        good, poor = G.Driver(cls.pts), G.Driver(cls.pts, bad)
+        good, poor = cls.good, cls.poor = G.Driver(cls.pts), G.Driver(cls.pts, bad)
         cls.good_ms, cls.poor_ms = round(good.lap_s * 1000), round(poor.lap_s * 1000)
         last = 0
         for i, d in enumerate((poor, good, good, poor, good)):
@@ -195,7 +195,7 @@ class EndToEnd(unittest.TestCase):
             return e.code, json.load(e)
 
     def test_locked_until_paired(self):
-        for p in ("status", "home", "sessions", "laps", "laps/1/analysis", "stats", "live", "goal"):
+        for p in ("status", "home", "sessions", "laps", "laps/1/analysis", "stats", "live", "goal", "coach"):
             self.assertEqual(self.call(p, token=None)[0], 401, p)
             self.assertEqual(self.call(p, token="wrong")[0], 401, p)
         self.assertEqual(self.call("hello", token=None)[1]["app"], "ac-race-engineer")
@@ -299,6 +299,41 @@ class EndToEnd(unittest.TestCase):
         d = self.call("sessions/261230-201500")[1]
         self.assertIsNotNone(d["parts"][0]["laps"][1]["recorded_id"])
 
+    def test_report_file(self):
+        import base64
+        import zipfile
+        from acre import report
+        root = Path(self.tmp.name)
+        svc = Service(self.store, content.Content(root), cm.Sessions(self.sessions))
+        with tempfile.TemporaryDirectory() as t:
+            with zipfile.ZipFile(report.write(svc, t, (root,))) as z:
+                text = z.read("report.json").decode()
+        d = json.loads(text)
+        self.assertEqual(len(d["laps"]), 4)   # the fifth was never finished
+        want = self.store.lap_data(d["laps"][0]["id"])
+        self.assertEqual(unpack(base64.b64decode(d["laps"][0]["data"])), want)
+        self.assertEqual(len(d["ideal_line"]["points"]), len(self.pts))
+        self.assertEqual(len(d["analysis"]["corners"]), self.n_corners)
+        for secret in ("Pixel", str(root), "Rival", '"Me"'):
+            self.assertNotIn(secret, text)
+        home = r"C:\Users\Ann"
+        for said in (home + r"\x.ai", str(OSError(2, "No such file", home + r"\x.ai")), repr(home)):
+            self.assertNotIn("Ann", report.scrub(json.dumps({"e": said}), (home,)), said)
+
+    def test_live_gap(self):
+        rec = Recorder(lambda lap: None)
+        svc = Service(self.store, content.Content(Path(self.tmp.name)), cm.Sessions(self.sessions), rec)
+        self.assertEqual(svc.live(), {"driving": False})
+        poor, good = self.poor, self.good
+        for i, fr in enumerate(poor.frames(3, self.good_ms)):
+            rec.feed(G.frame(fr))
+            if i % 400 == 200:
+                s = fr["normalizedCarPosition"] * good.L
+                k = min(range(len(good.cum)), key=lambda j: abs(good.cum[j] - s))
+                self.assertAlmostEqual(svc.live()["gap_s"], fr["iCurrentTime"] / 1000 - good.T[k], delta=.1)
+        self.assertGreater(svc.live()["gap_s"], .5)
+        self.assertEqual(svc.live()["best_ms"], self.good_ms)
+
     def test_bad_requests(self):
         for p, want in (("laps/999/analysis", 404), ("laps/abc/analysis", 404), ("laps/1/analysis?against=x", 400),
                         ("sessions/..%2f..", 404), ("nothing", 404)):
@@ -333,6 +368,146 @@ class EndToEnd(unittest.TestCase):
         stop.set()
         t.join()
         self.assertEqual(r["port"], 1234)
+
+
+class SeveralLaps(unittest.TestCase):
+    """Habits, goal results, best corners and coasting, from laps with planted mistakes."""
+
+    @classmethod
+    def setUpClass(cls):
+        from acre.analysis import find_corners
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name)
+        cls.pts, _ = G.write_game(cls.root)
+        line = Line(cls.pts)
+        cls.cs = [(a * line.ds, b * line.ds) for a, b, _ in find_corners(line, 0)]
+        cls.clean = G.Driver(cls.pts)
+        cls.habit = G.Driver(cls.pts, [cls.apex(5, .88)])
+        cls.both = G.Driver(cls.pts, [cls.apex(5, .88), cls.apex(2, .7)])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    @classmethod
+    def apex(cls, i, f):
+        return cls.cs[i][0] - 5, cls.cs[i][1] + 5, "apex", f
+
+    def service(self):
+        store = Store(":memory:")
+        self.addCleanup(store.db.close)
+        self.clock = 1000.0
+        return Service(store, content.Content(self.root), cm.Sessions(self.root / "none"))
+
+    def drive(self, svc, *drivers, edit=lambda f: f, cuts=0):
+        """Records each driver's lap and returns their ids."""
+        ids, laps = [], []
+        for j, d in enumerate(drivers):
+            r = Recorder(laps.append, clock=lambda: self.clock)
+            for f in d.frames(0, 0, seed=j):
+                r.feed(G.frame(edit(f)))
+            for f in list(d.frames(1, round(d.lap_s * 1000), seed=9))[:3]:
+                r.feed(G.frame(f))
+            self.clock += 100
+        for l in laps:
+            l.cuts = cuts
+            ids.append(svc.store.add_lap(l))
+        self.assertEqual(len(ids), len(drivers))
+        return ids
+
+    def test_repeated_loss_is_a_habit_and_one_mistake_is_not(self):
+        svc = self.service()
+        self.drive(svc, self.clean, self.habit)
+        self.assertRegex(svc.coach()["focus"]["note"], "3 clean laps")
+        self.drive(svc, self.habit, self.both, self.habit)
+        f = svc.coach()["focus"]
+        self.assertEqual(f["laps_used"], 5)
+        self.assertEqual(f["habits"][0]["corner_index"], 5)
+        self.assertEqual((f["habits"][0]["laps"], f["habits"][0]["of"]), (4, 5))
+        self.assertRegex(f["habits"][0]["fix"], r"^Carry \d+ km/h more")
+        self.assertNotIn(2, [h["corner_index"] for h in f["habits"]])
+        self.assertTrue(svc.store.lap(f["habits"][0]["lap_id"]))
+
+    def test_slow_and_cut_laps_are_left_out(self):
+        svc = self.service()
+        self.drive(svc, self.clean, self.clean, self.clean)
+        cruise = G.Driver(self.pts, [(0, 1e9, "apex", .75)])
+        self.drive(svc, cruise)
+        self.drive(svc, self.clean, cuts=1)
+        self.assertEqual(svc.coach()["focus"]["laps_used"], 3)
+
+    def test_best_corners(self):
+        svc = self.service()
+        a, b = G.Driver(self.pts, [self.apex(5, .88)]), G.Driver(self.pts, [self.apex(2, .85)])
+        self.drive(svc, a, b, a)
+        f = svc.coach()["focus"]
+        self.assertLessEqual(f["best_corners_ms"], f["best_ms"])
+        # Each lap has one mistake, so the best corners together make the clean lap.
+        self.assertAlmostEqual(f["best_corners_ms"], self.clean.lap_s * 1000, delta=60)
+        svc = self.service()
+        self.drive(svc, self.clean, self.clean, self.clean)
+        f = svc.coach()["focus"]
+        self.assertLessEqual(f["best_corners_ms"], f["best_ms"])
+
+    def test_goal_result(self):
+        from unittest import mock
+        svc = self.service()
+        self.assertIsNone(svc.coach()["goal_result"])
+        poor = self.drive(svc, self.clean, self.habit)[1]
+        with mock.patch("acre.store.time.time", lambda: self.clock):
+            svc.set_goal(poor, 5)
+        self.clock += 1
+        self.assertEqual(svc.coach()["goal_result"], {"laps": 0, "gain_s": None})
+        self.drive(svc, self.clean, self.both, self.clean)
+        r = svc.coach()["goal_result"]
+        self.assertEqual(r["laps"], 3)
+        self.assertAlmostEqual(r["gain_s"], self.habit.lap_s - self.clean.lap_s, delta=.03)
+
+    def test_early_braking_counts_in_its_own_corner(self):
+        from unittest import mock
+        svc = self.service()
+        b0, b1 = self.cs[1]
+        early = G.Driver(self.pts, [(b0 - 200, b0 + 10, "brake", .5)])
+        poor = self.drive(svc, self.clean, early)[1]
+        with mock.patch("acre.store.time.time", lambda: self.clock):
+            svc.set_goal(poor, 1)
+        self.clock += 1
+        self.drive(svc, self.clean)
+        self.assertAlmostEqual(svc.coach()["goal_result"]["gain_s"], early.lap_s - self.clean.lap_s, delta=.03)
+
+    def test_laps_from_the_first_version(self):
+        import base64
+        import zlib
+        from acre import report
+        from acre.recorder import COLUMNS
+        svc = self.service()
+        ids = self.drive(svc, self.habit, self.habit, self.clean)
+        for i in ids:
+            d = svc.store.lap_data(i)
+            old = zlib.compress(len(d["t"]).to_bytes(4, "little") + b"".join(d[c].tobytes() for c in COLUMNS[:-1]))
+            svc.store._w("UPDATE laps SET data=? WHERE id=?", old, i)
+        self.assertEqual(svc.coach()["focus"]["laps_used"], 3)
+        self.assertEqual(svc._pace(("test_car", "testring", ""))[0], ids[2])
+        d = json.loads(report.build(svc))
+        self.assertNotIn("analysis_error", d)
+        self.assertEqual(len(unpack(base64.b64decode(d["laps"][0]["data"]))), len(COLUMNS) - 1)
+
+    def test_coasting(self):
+        svc = self.service()
+        b0, b1 = self.cs[1]
+        early = G.Driver(self.pts, [(b0 - 200, b0 + 10, "brake", .5)])
+        start = next(i for i, a in enumerate(early.a) if a < -2 and early.cum[i] > b0 - 200)
+        t0 = early.T[start]
+
+        def lift(f):
+            return {**f, "gas": 0.0, "brake": 0.0} if t0 <= f["iCurrentTime"] / 1000 < t0 + .8 else f
+        plain, coasting = self.drive(svc, self.clean, early)[1], self.drive(svc, early, edit=lift)[0]
+        for against in ("ideal", "best"):
+            c = svc.analyse(coasting, against)["corners"][1]
+            self.assertEqual(c["fix_kind"], "coast", c)
+            self.assertAlmostEqual(c["you"]["coast_s"], .8, delta=.15)
+            c = svc.analyse(plain, against)["corners"][1]
+            self.assertEqual(c["fix_kind"], "brake", c)
 
 
 if __name__ == "__main__":

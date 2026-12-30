@@ -118,6 +118,9 @@ class PcClient(private val saved: File) {
         }
     }
 
+    /** Not kept, for figures that change several times a second. */
+    suspend fun live(pc: Pc, token: String): Live = withContext(Dispatchers.IO) { parseLive(json(send(pc, token, "live", null))) }
+
     private fun trim() {
         saved.listFiles()?.sortedByDescending { it.lastModified() }?.drop(60)?.forEach { it.delete() }
     }

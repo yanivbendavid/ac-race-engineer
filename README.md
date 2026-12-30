@@ -16,6 +16,17 @@ Tested with simulated laps, not yet with the real game.
 If the phone can't find the PC, run `allow-phone.bat` once to let it through
 Windows Firewall, or type the address shown in the helper's window.
 
+## What it does
+
+- Reviews a lap against the ideal line or your best lap, corner by corner.
+- Finds habits: corners that cost time on most of your last 10 clean laps.
+- Shows how a goal corner changed on the laps since you set it.
+- Adds up your best corners into one lap time.
+- Shows the gap to your best lap while you drive.
+
+To check the coaching against real laps, run `make-report.bat` on the PC. It
+saves recent laps in one file, without names, pairings or folder names.
+
 The phone and PC talk over plain HTTP, so use this on a home network you trust.
 The app refuses addresses outside private networks, and the helper refuses
 devices from outside them.

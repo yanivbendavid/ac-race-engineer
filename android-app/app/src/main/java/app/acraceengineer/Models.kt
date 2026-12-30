@@ -15,6 +15,19 @@ data class Home(
     val last: SessionRow?, val previousBestMs: Int?, val reviewLapId: Int?, val goal: Goal?, val earlier: List<SessionRow>,
 )
 
+data class Habit(val corner: String, val cornerIndex: Int, val laps: Int, val of: Int, val lossS: Double, val fix: String, val lapId: Int)
+
+/** What several laps have in common, and how the goal corner went since the goal was set. */
+data class Coaching(
+    val trackName: String?, val habits: List<Habit>, val lapsUsed: Int, val bestMs: Int?, val bestCornersMs: Int?, val note: String?,
+    val goalLaps: Int?, val goalGainS: Double?,
+)
+
+data class Live(
+    val driving: Boolean, val trackName: String = "", val carName: String = "", val lap: Int = 0, val timeMs: Int = 0, val lastMs: Int? = null,
+    val bestMs: Int? = null, val gapS: Double? = null, val inPit: Boolean = false, val goalCorner: String? = null, val goalFix: String? = null,
+)
+
 data class SessionLap(val part: String, val n: Int, val timeMs: Int, val cuts: Int, val recordedId: Int?)
 
 data class SessionDetail(val row: SessionRow, val laps: List<SessionLap>)
@@ -39,7 +52,9 @@ class Side(
     val timeMs: Int, val x: FloatArray, val y: FloatArray, val kmh: FloatArray, val gas: FloatArray, val brake: FloatArray,
 )
 
-data class CornerSide(val brakeM: Int?, val peakBrake: Double, val minKmh: Int, val fullThrottleM: Int?, val apexM: Int)
+data class CornerSide(
+    val brakeM: Int?, val peakBrake: Double, val minKmh: Int, val fullThrottleM: Int?, val apexM: Int, val coastS: Double,
+)
 
 data class Corner(
     val index: Int, val name: String, val fromM: Int, val toM: Int, val lossS: Double, val entryLossS: Double,
@@ -83,6 +98,32 @@ fun parseHome(o: JSONObject): Home {
     )
 }
 
+fun parseCoaching(o: JSONObject): Coaching {
+    val f = o.obj("focus")
+    val g = o.obj("goal_result")
+    return Coaching(
+        f?.getString("track_name"),
+        f?.getJSONArray("habits")?.map {
+            Habit(
+                it.getString("corner"), it.getInt("corner_index"), it.getInt("laps"), it.getInt("of"), it.getDouble("typical_loss_s"),
+                it.getString("fix"), it.getInt("lap_id"),
+            )
+        } ?: emptyList(),
+        f?.getInt("laps_used") ?: 0, f?.int("best_ms"), f?.int("best_corners_ms"),
+        if (f == null || f.isNull("note")) null else f.getString("note"),
+        g?.getInt("laps"), if (g == null || g.isNull("gain_s")) null else g.getDouble("gain_s"),
+    )
+}
+
+fun parseLive(o: JSONObject): Live {
+    if (!o.getBoolean("driving")) return Live(false)
+    val goal = o.obj("goal")
+    return Live(
+        true, o.getString("track_name"), o.getString("car_name"), o.getInt("lap"), o.getInt("time_ms"), o.int("last_ms"), o.int("best_ms"),
+        if (o.isNull("gap_s")) null else o.getDouble("gap_s"), o.getBoolean("in_pit"), goal?.getString("corner"), goal?.getString("fix"),
+    )
+}
+
 fun parseSession(o: JSONObject) = SessionDetail(
     o.sessionRow().copy(laps = o.getInt("laps")),
     o.getJSONArray("parts").map { p ->
@@ -119,7 +160,7 @@ private fun JSONObject.side() = Side(
 )
 
 private fun JSONObject.cornerSide() =
-    CornerSide(int("brake_m"), getDouble("peak_brake"), getInt("min_kmh"), int("full_throttle_m"), getInt("apex_m"))
+    CornerSide(int("brake_m"), getDouble("peak_brake"), getInt("min_kmh"), int("full_throttle_m"), getInt("apex_m"), optDouble("coast_s", 0.0))
 
 fun parseAnalysis(o: JSONObject): Analysis {
     val width = o.obj("width")

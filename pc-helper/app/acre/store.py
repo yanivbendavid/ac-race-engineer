@@ -54,9 +54,13 @@ class Store:
         r = self._q(f"SELECT {META} FROM laps WHERE id=?", lap_id)
         return r[0] if r else None
 
-    def lap_data(self, lap_id):
+    def lap_blob(self, lap_id):
         r = self._q("SELECT data FROM laps WHERE id=?", lap_id)
-        return unpack(r[0]["data"]) if r else None
+        return r[0]["data"] if r else None
+
+    def lap_data(self, lap_id):
+        b = self.lap_blob(lap_id)
+        return unpack(b) if b else None
 
     def quickest(self, combo, limit=1):
         """Clean laps first; laps with cuts only when there is nothing else."""

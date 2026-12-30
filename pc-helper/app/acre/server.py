@@ -152,6 +152,8 @@ def make_handler(service, store, pairing, log=print):
                     if "car" in q and "track" in q:
                         combo = (q["car"][0], q["track"][0], q.get("layout", [""])[0])
                     return service.stats(combo, _int(q, "days", 0, 0, 36500))
+                case ("GET", ["coach"]):
+                    return service.coach()
                 case ("GET", ["live"]):
                     return service.live()
                 case ("POST", ["goal"]):

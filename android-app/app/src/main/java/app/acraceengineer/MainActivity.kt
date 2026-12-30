@@ -65,6 +65,7 @@ fun Root(app: AppModel) {
                     }
                     TabBar(app)
                 }
+                Screen.Live -> LiveScreen(app)
                 is Screen.Session -> SessionScreen(app, top)
                 is Screen.LapMap -> LapMapScreen(app, top)
                 is Screen.Coach -> CoachScreen(app, top)

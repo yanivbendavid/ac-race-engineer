@@ -23,6 +23,11 @@ Windows prompt. It lets devices on your own network reach the helper, and
 nothing else. Keep Windows Firewall on. If you move this folder, run it again.
 You can also type the address shown in the helper's window.
 
+CHECK THE COACHING
+make-report.bat saves "AC Race Engineer report.zip" in this folder. It holds
+your latest laps on one track, so the coaching can be checked against them.
+It has no driver names, phone pairings or folder names. Nothing is sent.
+
 WHAT IS RECORDED
 Full laps only. Out laps, laps through the pits and restarted laps are
 skipped. Laps with all four wheels off the track are marked.

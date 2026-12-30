@@ -35,8 +35,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun HomeScreen(app: AppModel) {
     val l = load("home") { app.get("home", ::parseHome) }
+    val coaching = load("coach") { app.get("coach", ::parseCoaching) }
+    val scroll = rememberScrollState()
     Loaded(l) { h ->
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Box(Modifier.fillMaxWidth().height(368.dp).clipToBounds(), Alignment.BottomStart) {
                 Image(painterResource(R.drawable.garage), null, Modifier.fillMaxSize(), Alignment.Center, ContentScale.Crop)
                 Box(Modifier.fillMaxWidth().height(180.dp).background(Brush.verticalGradient(listOf(Color.Transparent, C.bg))))
@@ -69,7 +71,14 @@ fun HomeScreen(app: AppModel) {
                 if (id != null) RedButton("Review best lap", Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { app.open(Screen.LapMap(id)) }
                 else Message("No driving line for this track yet", "Run the helper while you drive a full lap here to see your line.")
             }
-            h.goal?.let { GoalRow(app, it) }
+            val c = coaching.reply?.value
+            h.goal?.let { GoalRow(app, it, c) }
+            if (c != null) Habits(app, c)
+            else coaching.error?.let {
+                val old = it == "Nothing here."
+                Message("Habits aren't available", if (old) "Update the helper on your PC to version 0.3.0 or newer." else it)
+            }
+            ListRow("Live screen", "Lap time and gap to your best while you drive", "") { app.open(Screen.Live) }
             if (h.earlier.isNotEmpty()) {
                 T("Earlier sessions", 17, 600, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp))
                 h.earlier.forEachIndexed { i, s ->
@@ -79,6 +88,8 @@ fun HomeScreen(app: AppModel) {
             }
             Spacer(Modifier.height(16.dp))
         }
+        // Keeps the clock readable once the photo has scrolled away.
+        if (scroll.value > 0) Box(Modifier.fillMaxWidth().background(C.bg.copy(alpha = .9f)).statusBarsPadding())
     }
 }
 
@@ -87,7 +98,7 @@ private fun SessionRowView(app: AppModel, s: SessionRow) =
     ListRow(s.combo.trackName, "${s.combo.carName}, ${plural(s.laps, "lap")}", s.bestMs?.let(::lapTime) ?: "–") { app.open(Screen.Session(s.id)) }
 
 @Composable
-private fun GoalRow(app: AppModel, g: Goal) {
+private fun GoalRow(app: AppModel, g: Goal, result: Coaching?) {
     val open = if (g.lapId != null && g.cornerIndex != null) ({ app.open(Screen.Coach(g.lapId, g.cornerIndex)) }) else null
     Row(
         Modifier.fillMaxWidth().let { if (open != null) it.clickable(role = Role.Button, onClick = open) else it }
@@ -108,8 +119,56 @@ private fun GoalRow(app: AppModel, g: Goal) {
             T("Next goal: ${g.corner}", 17, 600)
             T("${g.fix}, worth ${secs(g.lossS)}", 14, color = C.soft)
             T(g.combo.trackName, 14, color = C.dim, lines = 1)
+            val gain = result?.goalGainS
+            if (result?.goalLaps == 0) T("Drive a clean lap to see your progress", 14, color = C.dim)
+            else if (gain != null) T(
+                (if (gain >= .02) "${secs(gain)} quicker here" else if (gain <= -.02) "${secs(gain)} slower here" else "No change here") +
+                    " over ${plural(result.goalLaps ?: 0, "lap")}",
+                14, 600, if (gain >= .02) C.throttle else if (gain <= -.02) C.loss else C.soft,
+            )
         }
         if (open != null) Glyph(Icon.next, C.soft)
+    }
+}
+
+@Composable
+private fun Habits(app: AppModel, c: Coaching) {
+    if (c.trackName == null) return
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).background(C.surface).padding(top = 16.dp, bottom = 8.dp)) {
+        T("Your habits at ${c.trackName}", 17, 600, modifier = Modifier.padding(horizontal = 20.dp))
+        if (c.note != null) T(c.note, 14, color = C.soft, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        else {
+            T(
+                if (c.habits.isEmpty()) "No corner costs you time lap after lap." else "Time lost on a typical lap, from your last ${c.lapsUsed} clean laps",
+                14, color = C.dim, modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            for (h in c.habits) Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button) { app.open(Screen.Coach(h.lapId, h.cornerIndex)) }
+                    .heightIn(min = 72.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+                Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    T(h.corner, 17, 600, lines = 1)
+                    T(h.fix, 14, color = C.soft)
+                    T("On ${h.laps} of ${h.of} laps", 13, color = C.dim)
+                }
+                N(gap(h.lossS), 24, C.loss)
+            }
+        }
+        val sum = c.bestCornersMs
+        if (sum != null && c.bestMs != null) {
+            Box(Modifier.padding(horizontal = 20.dp)) { Rule() }
+            Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    T("Your best corners added up", 16, 500)
+                    T(
+                        if (c.bestMs - sum < 5) "Your best lap already has them all." else "${secs((c.bestMs - sum) / 1000.0)} under your best lap. A guide, as they come from different laps.",
+                        14, color = C.dim,
+                    )
+                }
+                N(lapTime(sum), 24)
+            }
+        }
     }
 }
 

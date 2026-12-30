@@ -40,7 +40,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private val periods = listOf(0 to "All time", 30 to "Last 30 days", 7 to "Last 7 days")
-private val kinds = mapOf("apex" to "Corner speed", "brake" to "Braking", "throttle" to "Exit throttle", "line" to "Line")
+private val kinds = mapOf("apex" to "Corner speed", "brake" to "Braking", "throttle" to "Exit throttle", "line" to "Line", "coast" to "Coasting")
 
 @Composable
 fun StatsScreen(app: AppModel) {

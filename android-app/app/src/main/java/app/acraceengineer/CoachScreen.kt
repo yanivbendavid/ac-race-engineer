@@ -165,6 +165,11 @@ private fun Advice(app: AppModel, at: Screen.Coach, a: Analysis, c: Corner, rang
     Trace("Throttle through ${c.name}", range, a.you.gas, a.ref.gas, 0f, 1f, marker, 40.dp, C.throttle) { marker = it }
     T("Slide along a chart to compare any point. White is the ${if (a.againstBest) "best lap" else "ideal lap"}.", 13, color = C.dim, modifier = Modifier.padding(vertical = 8.dp))
 
+    if (c.you.coastS >= .1) T(
+        String.format(java.util.Locale.US, "You're on neither pedal for %.1f s here, %s %.1f s.", c.you.coastS, if (a.againstBest) "on your best lap" else "the ideal lap", c.ref.coastS),
+        14, color = C.soft, modifier = Modifier.padding(bottom = 8.dp),
+    )
+
     // Goals are always measured against the ideal line.
     if (!at.best && c.lossS >= .03) {
         val scope = rememberCoroutineScope()
