@@ -166,22 +166,42 @@ def make_handler(service, store, pairing, log=print):
     return Handler
 
 
+def addresses():
+    """This PC's home-network addresses, the one with the main route first."""
+    found = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))  # picks a route; sends nothing
+            found.append(s.getsockname()[0])
+        except OSError:
+            pass
+    try:
+        found += socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        pass
+    return [a for a in dict.fromkeys(found) if is_local(a) and not a.startswith(("127.", "169.254."))]
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False  # on Windows this would let two copies share the port
 
 
-def discovery(http_port, stop, port=DISCOVERY_PORT, bind="0.0.0.0"):
+def discovery(http_port, stop, port=DISCOVERY_PORT, bind="0.0.0.0", log=lambda text: None):
     """Answers a phone's broadcast with this PC's name and port."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.bind((bind, port))
         s.settimeout(.5)
+        seen = set()
         while not stop.is_set():
             try:
                 msg, who = s.recvfrom(256)
             except OSError:      # timeout, or Windows reporting an earlier unreachable reply
                 continue
             if msg.strip() == ASK and is_local(who[0]):
+                if who[0] not in seen and len(seen) < 100:
+                    seen.add(who[0])
+                    log(f"A phone at {who[0]} is looking for this PC.")
                 try:
                     s.sendto(json.dumps({"app": "ac-race-engineer", "name": socket.gethostname(),
                                          "port": http_port, "version": VERSION}).encode(), who)

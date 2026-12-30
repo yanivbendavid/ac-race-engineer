@@ -35,6 +35,18 @@ class UnitTest {
         for (away in listOf("8.8.8.8", "172.32.0.1", "2001:4860:4860::8888")) assertFalse(away, InetAddress.getByName(away).isHome())
     }
 
+    @Test fun neighboursStayOnTheLocalNetwork() {
+        fun of(ip: String, prefix: Int) = neighbours(InetAddress.getByName(ip) as java.net.Inet4Address, prefix).map { it.hostAddress }
+        val home = of("192.168.1.200", 24)
+        assertEquals(253, home.size)
+        assertEquals("192.168.1.1", home.first())
+        assertEquals("192.168.1.254", home.last())
+        assertFalse("192.168.1.200" in home)
+        assertEquals(253, of("10.0.5.7", 16).size)
+        assertTrue(of("10.0.5.7", 16).all { it!!.startsWith("10.0.5.") })
+        assertEquals(listOf("192.168.1.1"), of("192.168.1.2", 30))
+    }
+
     @Test fun formats() {
         assertEquals("1:49.812", lapTime(109812))
         assertEquals("+0.412", gap(.412))

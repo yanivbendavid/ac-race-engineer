@@ -13,6 +13,9 @@ Tested with simulated laps, not yet with the real game.
 1. Run `helper.bat` on the PC, with the phone on the same Wi-Fi.
 2. Open the app, choose your PC and enter the pairing code from the helper's window.
 
+If the phone can't find the PC, run `allow-phone.bat` once to let it through
+Windows Firewall, or type the address shown in the helper's window.
+
 The phone and PC talk over plain HTTP, so use this on a home network you trust.
 The app refuses addresses outside private networks, and the helper refuses
 devices from outside them.

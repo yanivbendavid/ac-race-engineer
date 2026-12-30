@@ -310,6 +310,10 @@ class EndToEnd(unittest.TestCase):
         for a, ok in (("192.168.1.9", True), ("127.0.0.1", True), ("::ffff:10.0.0.2", True), ("8.8.8.8", False)):
             self.assertEqual(server.is_local(a), ok)
 
+    def test_own_addresses(self):
+        for a in server.addresses():
+            self.assertTrue(server.is_local(a) and not a.startswith("127."), a)
+
     def test_discovery(self):
         stop = threading.Event()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:

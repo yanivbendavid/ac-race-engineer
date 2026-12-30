@@ -1,6 +1,11 @@
 package app.acraceengineer
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
@@ -10,7 +15,10 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.Inet6Address
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.NetworkInterface
 import java.net.Proxy
 import java.net.SocketTimeoutException
@@ -150,3 +158,35 @@ suspend fun findPcs(port: Int = DISCOVERY_PORT, extra: List<InetAddress> = empty
             }
         }
     }
+
+/** The other addresses next to this phone's own on Wi-Fi, at most 253 of them. */
+fun neighbours(own: Inet4Address, prefix: Int): List<InetAddress> {
+    val me = own.address.fold(0) { n, b -> (n shl 8) or (b.toInt() and 0xFF) }
+    val mask = -1 shl (32 - prefix.coerceIn(24, 30))
+    return ((me and mask) + 1 until (me or mask.inv())).filter { it != me }
+        .map { InetAddress.getByAddress(byteArrayOf((it shr 24).toByte(), (it shr 16).toByte(), (it shr 8).toByte(), it.toByte())) }
+}
+
+private fun wifiNeighbours() = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+    // Mobile data has no broadcast address, so this never scans the carrier's network.
+    .filter { it.isUp && !it.isLoopback && !it.isPointToPoint }.flatMap { it.interfaceAddresses }
+    .filter { it.broadcast != null && it.address is Inet4Address && it.address.isSiteLocalAddress }
+    .flatMap { neighbours(it.address as Inet4Address, it.networkPrefixLength.toInt()) }
+
+/** For routers that don't pass broadcasts on: tries the helper's port at each address on the Wi-Fi. */
+suspend fun PcClient.scanForPcs(port: Int = HTTP_PORT, hosts: List<InetAddress>? = null, onFound: suspend (Pc) -> Unit) = coroutineScope {
+    val limit = Semaphore(40)
+    withContext(Dispatchers.IO) { hosts ?: wifiNeighbours() }.map { ip ->
+        async(Dispatchers.IO) {
+            limit.withPermit {
+                try {
+                    Socket(Proxy.NO_PROXY).use { it.connect(InetSocketAddress(ip, port), 700) }
+                    val pc = hello(Pc("Gaming PC", ip.hostAddress!!, port))
+                    withContext(Dispatchers.Main) { onFound(pc) }
+                } catch (_: IOException) {
+                }
+            }
+        }
+    }.awaitAll()
+    Unit
+}

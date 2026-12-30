@@ -148,11 +148,16 @@ class AppTest {
 
     @Test fun findsThePc() {
         val found = ArrayList<Pc>()
+        val client = ui.activity.app.client
         // Broadcast doesn't reach the demo server everywhere, so ask it directly as well.
         val job = java.util.concurrent.CompletableFuture<Unit>()
         Thread {
             try {
                 runBlocking { findPcs(extra = listOf(InetAddress.getByName("127.0.0.1"))) { found += it } }
+                val scanned = ArrayList<Pc>()
+                val hosts = listOf("127.0.0.2", "127.0.0.1").map(InetAddress::getByName)
+                runBlocking { client.scanForPcs(server!!.substringAfter(":").toInt(), hosts) { scanned += it } }
+                assertEquals(true, scanned.any { it.host == "127.0.0.1" })
                 job.complete(Unit)
             } catch (e: Throwable) { job.completeExceptionally(e) }
         }.start()

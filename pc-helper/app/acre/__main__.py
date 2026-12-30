@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import VERSION, cm, content
 from .recorder import Recorder
-from .server import PORT, Pairing, Server, discovery, make_handler
+from .server import PORT, Pairing, Server, addresses, discovery, make_handler
 from .service import Service
 from .shm import SharedMemorySource
 from .store import Store
@@ -115,11 +115,18 @@ def main():
 
     def discover():
         try:
-            discovery(a.port, stop)
+            discovery(a.port, stop, log=print)
         except OSError as e:
             print(f"Phones can't find this PC automatically ({e}). Enter its address instead.")
     for target, args in ((record, (src, rec, stop)), (discover, ()), (srv.serve_forever, ())):
         threading.Thread(target=target, args=args, daemon=True).start()
+    where = addresses()
+    if where:
+        port = "" if a.port == PORT else f":{a.port}"
+        print(f"Address of this PC:          {' or '.join(x + port for x in where)}")
+        print("Phone can't find it? Close this window, run allow-phone.bat, then start helper.bat again.")
+    else:
+        print("This PC isn't connected to a home network.")
     print("Ready. Leave this window open while you drive. Press Ctrl+C to stop.\n")
     try:
         while True:

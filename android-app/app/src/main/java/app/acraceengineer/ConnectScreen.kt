@@ -88,10 +88,12 @@ fun ConnectScreen(app: AppModel) {
     LaunchedEffect(searches) {
         searching = true
         found.clear()
+        val add = { pc: Pc -> if (found.none { it.host == pc.host && it.port == pc.port }) { found += pc; if (chosen == null) chosen = pc } }
         try {
-            findPcs { found += it; if (chosen == null) chosen = it }
+            findPcs { add(it) }
         } catch (_: IOException) {
         }
+        if (found.isEmpty()) try { app.client.scanForPcs { add(it) } } catch (_: IOException) {}
         searching = false
     }
     fun attempt(block: suspend () -> Unit) {
@@ -100,7 +102,7 @@ fun ConnectScreen(app: AppModel) {
         error = null
         scope.launch {
             try { block() } catch (e: PcError) { error = e.message } catch (e: AddressError) { error = e.message } catch (_: IOException) {
-                error = "No answer from that address. Check that the helper is running on your PC."
+                error = "No answer from that address. Check that the helper is running, then run allow-phone.bat in its folder on your PC."
             } finally { busy = false }
         }
     }
@@ -119,11 +121,19 @@ fun ConnectScreen(app: AppModel) {
                 T(
                     app.notice ?: if (found.isNotEmpty()) "Found on your Wi-Fi with the PC helper running."
                     else if (searching) "Looking on your Wi-Fi…"
-                    else "No PC found. Start helper.bat on your PC, and connect this phone to the same network.",
+                    else "No PC found. Check these, then search again.",
                     15, color = C.soft, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
                 )
                 for (pc in found) PcCard(pc, pc == chosen) { chosen = pc }
                 if (found.isEmpty() && searching) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(24.dp), C.red)
+                if (found.isEmpty() && !searching) for (tip in listOf(
+                    "The helper's window is open on your PC.",
+                    "This phone is on your home Wi-Fi, not a guest network, with any VPN turned off.",
+                    "Windows lets the phone in. Run allow-phone.bat in the helper's folder, then start helper.bat again.",
+                )) Row(Modifier.padding(bottom = 10.dp), Arrangement.spacedBy(10.dp)) {
+                    T("•", 15, color = C.soft)
+                    T(tip, 15)
+                }
                 Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
                 if (found.isNotEmpty()) RedButton("Connect", enabled = chosen in found) { step = Step.Code }
                 else RedButton("Search again", enabled = !searching) { searches++ }
@@ -132,7 +142,7 @@ fun ConnectScreen(app: AppModel) {
             Step.Address -> {
                 T("Enter your PC's address", 26, 600)
                 T(
-                    "On your PC, open Settings, Network and internet, then your connection's properties. Use the IPv4 address.",
+                    "The helper's window on your PC shows it, next to Address of this PC.",
                     15, color = C.soft, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
                 )
                 Field(address, { address = it; error = null }, "PC address", "192.168.1.24", KeyboardType.Uri, tryAddress)
