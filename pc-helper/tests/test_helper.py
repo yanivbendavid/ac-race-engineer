@@ -1,0 +1,299 @@
+import ctypes
+import json
+import os
+import socket
+import struct
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import sim_game as G
+from acre import cm, content, server, shm
+from acre.analysis import Line
+from acre.recorder import Recorder, pack, unpack
+from acre.service import Service
+from acre.store import Store
+
+
+class Layout(unittest.TestCase):
+    def test_offsets(self):
+        # Worked out by hand from Content Manager's structs.
+        off = lambda s, f: getattr(s, f).offset
+        self.assertEqual(off(shm.Physics, "accG"), 44)
+        self.assertEqual(off(shm.Physics, "numberOfTyresOut"), 244)
+        self.assertEqual(off(shm.Graphics, "completedLaps"), 132)
+        self.assertEqual(off(shm.Graphics, "tyreCompound"), 176)
+        self.assertEqual(off(shm.Graphics, "normalizedCarPosition"), 248)
+        self.assertEqual(off(shm.Graphics, "carCoordinates"), 252)
+        self.assertEqual(off(shm.Static, "carModel"), 68)
+        self.assertEqual(off(shm.Static, "track"), 134)
+        self.assertEqual(off(shm.Static, "sectorCount"), 400)
+
+
+class Recording(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.drv = G.Driver(G.circuit())
+
+    def run_frames(self, *groups):
+        laps, skips = [], []
+        r = Recorder(laps.append, skips.append)
+        for g in groups:
+            for d in g:
+                r.feed(G.frame(d))
+        return laps, skips
+
+    def lap(self, done, last=0, **o):
+        return list(self.drv.frames(done, last, **o))
+
+    @property
+    def ms(self):
+        return round(self.drv.lap_s * 1000)
+
+    def test_outlap_skipped_then_laps_with_official_times(self):
+        ms = self.ms
+        laps, skips = self.run_frames(self.lap(0, pit=1), self.lap(1, ms), self.lap(2, ms), self.lap(3, ms)[:5])
+        self.assertEqual([l.time_ms for l in laps], [ms, ms])
+        self.assertEqual(skips, ["drove through the pits"])
+
+    def test_late_official_time(self):
+        nxt = self.lap(1, self.ms)
+        for d in nxt[:20]:
+            d["iLastTime"] = 99999999
+        laps, _ = self.run_frames(self.lap(0), nxt[:60])
+        self.assertEqual(laps[0].time_ms, self.ms)
+
+    def test_restart_pause_replay_teleport(self):
+        a = self.lap(0)
+        laps, _ = self.run_frames(a[:500], self.lap(0), self.lap(1, self.ms)[:5])
+        self.assertEqual(len(laps), 1)
+        paused = a[:500] + [dict(a[499], status=3)] * 300 + a[500:]
+        laps, _ = self.run_frames(paused, self.lap(1, self.ms)[:5])
+        self.assertEqual(len(laps), 1)
+        laps, _ = self.run_frames([dict(d, status=1) for d in a], [dict(d, status=1) for d in self.lap(1, self.ms)])
+        self.assertEqual(laps, [])
+        jump = a[:500] + [dict(d, x=d["x"] + 400) for d in a[500:]]
+        laps, skips = self.run_frames(jump, self.lap(1, self.ms)[:5])
+        self.assertEqual((laps, skips), ([], ["car was moved"]))
+
+    def test_cuts_counted_once_each(self):
+        a = self.lap(0)
+        for i in list(range(300, 340)) + list(range(900, 910)):
+            a[i]["tyres_out"] = 4
+        laps, _ = self.run_frames(a, self.lap(1, self.ms)[:5])
+        self.assertEqual(laps[0].cuts, 2)
+        self.assertEqual(unpack(pack(laps[0].data)), laps[0].data)
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_content(self):
+        _, length = G.write_game(self.root)
+        c = content.Content(self.root)
+        self.assertEqual(c.car_name("test_car"), "Test Car GT")
+        self.assertEqual(c.track_name("testring", ""), "Test Ring")
+        self.assertAlmostEqual(c.track_length("testring", ""), length, delta=2)
+        self.assertEqual(c.ai_line_count(), 1)
+        self.assertEqual(c.car_name("..\\..\\secret"), "..\\..\\secret")
+        with self.assertRaises(FileNotFoundError):
+            c.ai_line("..", "")
+
+    def test_track_length_texts(self):
+        G.write_game(self.root)
+        ui = self.root / "content/tracks/testring/ui/ui_track.json"
+        for text, want in (("5793", 5793), ("5.793 km", 5793), ("5,793 m", 5793), ("20.8km", 20800), ("4.3", 4300)):
+            ui.write_text(json.dumps({"length": text}))
+            self.assertAlmostEqual(content.Content(self.root).track_length("testring", ""), want, delta=1, msg=text)
+
+    def test_damaged_ai_line(self):
+        p = self.root / "a.ai"
+        for b in (struct.pack("<4i", 7, 10 ** 6, 0, 0) + b"\0" * 50, struct.pack("<4i", 5, 100, 0, 0) + b"\0" * 5000):
+            p.write_bytes(b)
+            with self.assertRaises(ValueError):
+                content.AiLine(p)
+
+    def test_sections(self):
+        G.write_game(self.root)
+        d = self.root / "content/tracks/testring/data"
+        d.mkdir()
+        (d / "sections.ini").write_text("[SECTION_0]\nIN=0.1\nOUT=0.2\nTEXT=Curva Grande\n[SECTION_1]\nIN=x\n")
+        self.assertEqual(content.Content(self.root).sections("testring", ""), [(.1, .2, "Curva Grande")])
+
+    def test_sessions(self):
+        d = self.root / "Sessions"
+        G.cm_session(d / "261229-201500.json", [90000, 88000, 91000], cuts=(1,))
+        G.cm_session(d / "261230-201500.json", [89500], online=True)
+        (d / "bad.json").write_text("{not json")
+        (d / "odd.json").write_text('{"players": 5, "sessions": [{"laps": 3}]}')
+        s = cm.Sessions(d)
+        rows = s.all()
+        self.assertEqual([r["id"] for r in rows], ["261230-201500", "261229-201500"])
+        self.assertEqual([cm.best_ms(r) for r in rows], [89500, 90000])   # 88000 had a cut
+        self.assertEqual(rows[0]["car"], "test_car")
+        self.assertEqual(s.unreadable, 2)
+
+
+class EndToEnd(unittest.TestCase):
+    """Drive laps, then ask over HTTP the way the phone will."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        cls.pts, cls.length = G.write_game(root)
+        line = Line(cls.pts)
+        # Learn where the corners are, then hide a known mistake in two of them.
+        from acre.analysis import find_corners
+        cs = [(a * line.ds, b * line.ds) for a, b, _ in find_corners(line, 0)]
+        cls.n_corners = len(cs)
+        cls.brake_at, cls.apex_at = 1, 5
+        b0, a0 = cs[cls.brake_at], cs[cls.apex_at]
+        bad = [(b0[0] - 200, b0[0] + 10, "brake", .6), (a0[0] - 5, a0[1] + 5, "apex", .85)]
+        cls.store = Store(root / "laps.db")
+        cls.sessions = root / "Sessions"
+        rec = Recorder(cls.store.add_lap)
+        good, poor = G.Driver(cls.pts), G.Driver(cls.pts, bad)
+        cls.good_ms, cls.poor_ms = round(good.lap_s * 1000), round(poor.lap_s * 1000)
+        last = 0
+        for i, d in enumerate((poor, good, good, poor, good)):
+            for fr in d.frames(i, last, seed=i):
+                rec.feed(G.frame(fr))
+            last = round(d.lap_s * 1000)
+        G.cm_session(cls.sessions / "261229-201500.json", [cls.good_ms + 900])
+        G.cm_session(cls.sessions / "261230-201500.json", [cls.poor_ms, cls.good_ms, cls.good_ms, cls.poor_ms])
+        svc = Service(cls.store, content.Content(root), cm.Sessions(cls.sessions), rec)
+        cls.pair = server.Pairing()
+        cls.srv = server.Server(("127.0.0.1", 0), server.make_handler(svc, cls.store, cls.pair))
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.token = cls.call("pair", {"code": cls.pair.code, "name": "Pixel"}, token=None)[1]["token"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+        cls.store.db.close()
+        cls.tmp.cleanup()
+
+    @classmethod
+    def call(cls, path, body=None, token=""):
+        r = urllib.request.Request(f"http://127.0.0.1:{cls.srv.server_port}/api/{path}",
+                                   json.dumps(body).encode() if body is not None else None)
+        token = cls.token if token == "" else token
+        if token:
+            r.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(r, timeout=60) as x:
+                return x.status, json.load(x)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+
+    def test_locked_until_paired(self):
+        for p in ("status", "home", "sessions", "laps", "laps/1/analysis", "stats", "live", "goal"):
+            self.assertEqual(self.call(p, token=None)[0], 401, p)
+            self.assertEqual(self.call(p, token="wrong")[0], 401, p)
+        self.assertEqual(self.call("hello", token=None)[1]["app"], "ac-race-engineer")
+
+    def test_pairing_code_changes(self):
+        p = server.Pairing()
+        used = p.code
+        self.assertTrue(p.check(used))
+        self.assertFalse(p.check(used) and used != p.code)
+        first = p.code
+        for _ in range(5):
+            p.check("wrong")
+        self.assertNotEqual(first, p.code)
+        self.assertFalse(p.check(p.code))    # locked for a while after five tries
+
+    def laps(self):
+        rows = self.call("laps")[1]["laps"]
+        return {k: next(l["id"] for l in rows if l["time_ms"] == ms)
+                for k, ms in (("good", self.good_ms), ("poor", self.poor_ms))}
+
+    def test_against_best_finds_the_planted_mistakes(self):
+        code, r = self.call(f"laps/{self.laps()['poor']}/analysis?against=best")
+        self.assertEqual(code, 200, r)
+        self.assertAlmostEqual(r["gap_s"], (self.poor_ms - self.good_ms) / 1000, delta=.002)
+        self.assertAlmostEqual(sum(c["loss_s"] for c in r["corners"]), r["gap_s"], delta=.01)
+        self.assertEqual(set(r["ranked"][:2]), {self.brake_at, self.apex_at})
+        b, a = r["corners"][self.brake_at], r["corners"][self.apex_at]
+        self.assertRegex(b["fix"], r"^Brake \d+ m later$")
+        self.assertRegex(a["fix"], r"^Carry \d+ km/h more")
+        for i, c in enumerate(r["corners"]):
+            if i not in (self.brake_at, self.apex_at):
+                self.assertLess(abs(c["loss_s"]), .06, c)
+
+    def test_against_ideal(self):
+        code, r = self.call(f"laps/{self.laps()['good']}/analysis")
+        self.assertEqual(code, 200, r)
+        ref = r["reference"]["time_ms"]
+        self.assertTrue(.95 * self.good_ms < ref < self.good_ms, (ref, self.good_ms))
+        self.assertEqual(r["compared_with"]["estimated"], True)
+        self.assertEqual(len(r["corners"]), self.n_corners)
+        n = len(r["you"]["x"])
+        for k in ("x", "y", "kmh", "gas", "brake"):
+            self.assertEqual((len(r["you"][k]), len(r["reference"][k])), (n, n))
+        self.assertEqual(len(r["delta_s"]), n + 1)
+
+    def test_line_advice_only_when_off_the_line(self):
+        from acre.analysis import _fix
+        ref = {"brake": 10, "min_kmh": 100, "peak_brake": 1, "throttle": 50, "offset_m": 0.0}
+        self.assertEqual(_fix({**ref, "offset_m": -2.0}, ref, .2, .1, 3)[0], "line")
+        self.assertEqual(_fix({**ref, "offset_m": .3}, ref, .2, .1, 3)[0], "apex")
+        self.assertEqual(_fix({**ref, "offset_m": .3}, ref, .1, .2, 3)[0], "throttle")
+
+    def test_screens(self):
+        h = self.call("home")[1]
+        self.assertEqual(h["last"]["best_ms"], self.good_ms)
+        self.assertEqual(h["last"]["previous_best_ms"], self.good_ms + 900)
+        self.assertEqual(h["last"]["track_name"], "Test Ring")
+        g = self.call("goal", {"lap_id": self.laps()["poor"], "corner": 1})[1]
+        self.assertEqual(self.call("home")[1]["goal"]["corner"], g["corner"])
+        s = self.call("stats")[1]
+        self.assertEqual(s["laps"], 5)
+        self.assertEqual(s["km"], round(5 * self.length / 1000))
+        self.assertEqual(len(s["focus"]["trend"]), 2)
+        self.assertIsNotNone(s["focus"]["ideal_ms"])
+        d = self.call("sessions/261230-201500")[1]
+        self.assertIsNotNone(d["parts"][0]["laps"][1]["recorded_id"])
+
+    def test_bad_requests(self):
+        for p, want in (("laps/999/analysis", 404), ("laps/abc/analysis", 404), ("laps/1/analysis?against=x", 400),
+                        ("sessions/..%2f..", 404), ("nothing", 404)):
+            self.assertEqual(self.call(p)[0], want, p)
+        for b in ({}, {"lap_id": "x", "corner": 0}, [1]):
+            self.assertEqual(self.call("goal", b)[0], 400, b)
+
+    def test_only_local_addresses(self):
+        for a, ok in (("192.168.1.9", True), ("127.0.0.1", True), ("::ffff:10.0.0.2", True), ("8.8.8.8", False)):
+            self.assertEqual(server.is_local(a), ok)
+
+    def test_discovery(self):
+        stop = threading.Event()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        t = threading.Thread(target=server.discovery, args=(1234, stop, port, "127.0.0.1"))
+        t.start()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(.5)
+            for _ in range(10):
+                s.sendto(server.ASK, ("127.0.0.1", port))
+                try:
+                    r = json.loads(s.recv(500))
+                    break
+                except OSError:
+                    continue
+        stop.set()
+        t.join()
+        self.assertEqual(r["port"], 1234)
+
+
+if __name__ == "__main__":
+    unittest.main()
