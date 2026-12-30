@@ -1,0 +1,167 @@
+package app.acraceengineer
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.net.InetAddress
+import kotlinx.coroutines.runBlocking
+
+/**
+ * Drives the whole app against the helper's demo server:
+ *   python3 ../pc-helper/tests/demo_server.py --code 123456
+ *   ./gradlew test -Dacre.server=127.0.0.1:9680 -Dacre.shots=/tmp/shots
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
+class AppTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    private val server: String? = System.getProperty("acre.server")
+
+    @Before fun needsServer() = assumeTrue("start the demo server first", server != null)
+
+    private fun wait(text: String) = ui.waitUntil(20000) { ui.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun tap(text: String) = ui.onNode(hasText(text) and hasClickAction()).performClick()
+    private fun shot(name: String) {
+        ui.waitForIdle()
+        val dir = File(System.getProperty("acre.shots") ?: return).apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { out ->
+            val view = ui.activity.window.decorView
+            Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+    }
+
+    private fun pair() {
+        tap("Enter PC address instead")
+        ui.onNodeWithContentDescription("PC address").performTextInput(server!!)
+        tap("Next")
+        wait("Enter the pairing code")
+        ui.onNodeWithContentDescription("Pairing code").performTextInput("123456")
+        shot("1-code")
+        tap("Pair")
+        wait("Review best lap")
+    }
+
+    @Test fun everyScreen() {
+        shot("1-connect")
+        pair()
+        shot("2-home")
+        tap("Review best lap")
+        wait("Ideal time estimated")
+        shot("3-map")
+        val worst = ui.activity.app.let { a -> runBlocking { a.analysis((a.stack.last() as Screen.LapMap).lapId, false, false) }.value }
+        val corner = worst.corners[worst.ranked[0]]
+        ui.onAllNodes(hasText(corner.fix) and hasClickAction()).onFirst().performScrollTo().performClick()
+        wait("Speed, km/h")
+        shot("4-coach")
+        ui.onNodeWithText("Set as next session goal").performScrollTo().performClick()
+        wait("Goal set")
+        ui.onNodeWithContentDescription("Smaller loss").performClick()
+        wait("2nd biggest loss")
+        ui.onNodeWithContentDescription("Back").performClick()
+        wait("Ideal time estimated")
+
+        ui.onNodeWithContentDescription("Telemetry").performClick()
+        wait("Brake")
+        RuntimeEnvironment.setQualifiers("w915dp-h412dp-land-xhdpi")
+        ui.activityRule.scenario.onActivity { it.onConfigurationChanged(it.resources.configuration) }
+        shot("6-telemetry")
+        ui.onNodeWithContentDescription("Speed over the lap").performTouchInput { swipeRight(startX = width * .2f, endX = width * .999f) }
+        shot("6-telemetry-end")
+        RuntimeEnvironment.setQualifiers("w412dp-h915dp-port-xhdpi")
+        ui.activityRule.scenario.onActivity { it.onConfigurationChanged(it.resources.configuration) }
+        shot("6-telemetry-portrait")
+        ui.onNodeWithContentDescription("Back").performClick()
+
+        ui.onNodeWithContentDescription("Compare with").performClick()
+        tap("Compare with my best lap")
+        wait("Compared with your best recorded lap")
+        ui.activityRule.scenario.onActivity { it.app.back() }
+        wait("Next goal: ${corner.name}")
+        shot("2-home-goal")
+
+        tap("Laps")
+        wait("Recorded laps")
+        wait("GT")
+        shot("7-laps")
+        tap("Stats")
+        wait("Most driven cars")
+        shot("5-stats")
+        tap("PC")
+        wait("Tracks with an ideal line")
+        shot("8-pc")
+        tap("Disconnect this PC")
+        tap("Disconnect")
+        wait("Connect your gaming PC")
+        assertNull(ui.activity.app.pc)
+    }
+
+    @Test fun wrongCodeIsExplained() {
+        tap("Enter PC address instead")
+        ui.onNodeWithContentDescription("PC address").performTextInput("8.8.8.8")
+        tap("Next")
+        wait("isn't on your home network")
+        tap("Back")
+        tap("Enter PC address instead")
+        ui.onNodeWithContentDescription("PC address").performTextInput(server!!)
+        ui.waitForIdle()
+    }
+
+    @Test fun savedCopyWhenThePcIsOff() {
+        pair()
+        val app = ui.activity.app
+        val pc = app.pc!!
+        val gone = PcClient(File(ui.activity.filesDir, "saved"))
+        runBlocking {
+            val r = gone.get(pc.copy(port = 1), "x", "home", ::parseHome)
+            assertEquals(true, r.savedAt != null)
+            assertEquals(4, r.value.last!!.laps)
+        }
+        app.disconnect()
+        assertEquals(false, File(ui.activity.filesDir, "saved").exists())
+    }
+
+    @Test fun findsThePc() {
+        val found = ArrayList<Pc>()
+        // Broadcast doesn't reach the demo server everywhere, so ask it directly as well.
+        val job = java.util.concurrent.CompletableFuture<Unit>()
+        Thread {
+            try {
+                runBlocking { findPcs(extra = listOf(InetAddress.getByName("127.0.0.1"))) { found += it } }
+                job.complete(Unit)
+            } catch (e: Throwable) { job.completeExceptionally(e) }
+        }.start()
+        val until = System.nanoTime() + 10_000_000_000
+        while (!job.isDone && System.nanoTime() < until) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        job.getNow(null)
+        assertEquals(true, found.any { it.port == server!!.substringAfter(":").toInt() })
+    }
+}

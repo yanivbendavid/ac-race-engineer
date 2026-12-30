@@ -1,0 +1,142 @@
+package app.acraceengineer
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What the PC helper sends, as plain classes. */
+
+data class Combo(val car: String, val track: String, val layout: String, val carName: String, val trackName: String)
+
+data class SessionRow(val id: String, val date: Long, val combo: Combo, val laps: Int, val bestMs: Int?)
+
+data class Goal(val combo: Combo, val corner: String, val fix: String, val lossS: Double, val lapId: Int?, val cornerIndex: Int?)
+
+data class Home(
+    val last: SessionRow?, val previousBestMs: Int?, val reviewLapId: Int?, val goal: Goal?, val earlier: List<SessionRow>,
+)
+
+data class SessionLap(val part: String, val n: Int, val timeMs: Int, val cuts: Int, val recordedId: Int?)
+
+data class SessionDetail(val row: SessionRow, val laps: List<SessionLap>)
+
+data class RecordedLap(val id: Int, val combo: Combo, val timeMs: Int, val cuts: Int, val started: Long, val session: String)
+
+data class Status(
+    val sessions: Int, val tracksWithLine: Int, val recordedLaps: Int, val driving: Boolean,
+    val gameFound: Boolean, val managerFound: Boolean,
+)
+
+data class Trend(val date: Long, val bestMs: Int)
+
+data class Focus(
+    val combo: Combo, val trend: List<Trend>, val bestMs: Int?, val idealMs: Int?,
+    val lossByKind: List<Pair<String, Double>>, val note: String?,
+)
+
+data class Stats(val laps: Int, val km: Int, val hours: Double, val focus: Focus?, val cars: List<Pair<String, Int>>)
+
+class Side(
+    val timeMs: Int, val x: FloatArray, val y: FloatArray, val kmh: FloatArray, val gas: FloatArray, val brake: FloatArray,
+)
+
+data class CornerSide(val brakeM: Int?, val peakBrake: Double, val minKmh: Int, val fullThrottleM: Int?, val apexM: Int)
+
+data class Corner(
+    val index: Int, val name: String, val fromM: Int, val toM: Int, val lossS: Double, val entryLossS: Double,
+    val exitLossS: Double, val fix: String, val you: CornerSide, val ref: CornerSide,
+)
+
+class Analysis(
+    val lap: RecordedLap, val lengthM: Int, val stepM: Float, val gapS: Double, val delta: FloatArray,
+    val you: Side, val ref: Side, val left: FloatArray?, val right: FloatArray?, val sectors: List<Double>,
+    val corners: List<Corner>, val ranked: List<Int>, val againstBest: Boolean, val fromLaps: Int,
+) {
+    val size get() = ref.x.size
+    val refName get() = if (againstBest) "Best" else "Ideal"
+    fun station(m: Int) = (m / stepM).toInt().coerceIn(0, size - 1)
+}
+
+private fun JSONObject.int(k: String): Int? = if (isNull(k)) null else getInt(k)
+private fun JSONObject.obj(k: String): JSONObject? = if (isNull(k)) null else getJSONObject(k)
+private fun JSONObject.date(k: String) = (getDouble(k) * 1000).toLong()
+private fun <T> JSONArray.map(f: (JSONObject) -> T): List<T> = (0 until length()).map { f(getJSONObject(it)) }
+private fun JSONArray.floats() = FloatArray(length()) { getDouble(it).toFloat() }
+
+private fun JSONObject.combo() = Combo(
+    getString("car"), getString("track"), getString("layout"), getString("car_name"), getString("track_name"),
+)
+
+private fun JSONObject.sessionRow() = SessionRow(getString("id"), date("date"), combo(), getInt("laps"), int("best_ms"))
+
+private fun JSONObject.recordedLap() = RecordedLap(
+    getInt("id"), combo(), getInt("time_ms"), getInt("cuts"), date("started"), getString("session_name"),
+)
+
+fun parseHome(o: JSONObject): Home {
+    val last = o.obj("last")
+    return Home(
+        last?.sessionRow(), last?.int("previous_best_ms"), last?.int("review_lap_id"),
+        o.obj("goal")?.let {
+            Goal(it.combo(), it.getString("corner"), it.getString("fix"), it.getDouble("loss_s"), it.int("lap_id"), it.int("corner_index"))
+        },
+        o.getJSONArray("earlier").map { it.sessionRow() },
+    )
+}
+
+fun parseSession(o: JSONObject) = SessionDetail(
+    o.sessionRow().copy(laps = o.getInt("laps")),
+    o.getJSONArray("parts").map { p ->
+        p.getJSONArray("laps").map {
+            SessionLap(p.getString("name"), it.getInt("n"), it.getInt("time_ms"), it.getInt("cuts"), it.int("recorded_id"))
+        }
+    }.flatten(),
+)
+
+fun parseLaps(o: JSONObject) = o.getJSONArray("laps").map { it.recordedLap() }
+
+fun parseStatus(o: JSONObject) = Status(
+    o.getInt("sessions"), o.getInt("tracks_with_ideal_line"), o.getInt("recorded_laps"), o.getBoolean("driving"),
+    o.getBoolean("game_found"), o.getBoolean("content_manager_found"),
+)
+
+fun parseStats(o: JSONObject) = Stats(
+    o.getInt("laps"), o.getInt("km"), o.getDouble("hours"),
+    o.obj("focus")?.let { f ->
+        Focus(
+            f.combo(), f.getJSONArray("trend").map { Trend(it.date("date"), it.getInt("best_ms")) },
+            f.int("best_ms"), f.int("ideal_ms"),
+            f.obj("loss_by_kind")?.let { l -> l.keys().asSequence().map { it to l.getDouble(it) }.sortedByDescending { it.second }.toList() }
+                ?: emptyList(),
+            if (f.isNull("analysis_note")) null else f.getString("analysis_note"),
+        )
+    },
+    o.getJSONArray("cars").map { it.getString("car_name") to it.getInt("km") },
+)
+
+private fun JSONObject.side() = Side(
+    getInt("time_ms"), getJSONArray("x").floats(), getJSONArray("y").floats(), getJSONArray("kmh").floats(),
+    getJSONArray("gas").floats(), getJSONArray("brake").floats(),
+)
+
+private fun JSONObject.cornerSide() =
+    CornerSide(int("brake_m"), getDouble("peak_brake"), getInt("min_kmh"), int("full_throttle_m"), getInt("apex_m"))
+
+fun parseAnalysis(o: JSONObject): Analysis {
+    val width = o.obj("width")
+    val against = o.getJSONObject("compared_with")
+    return Analysis(
+        o.getJSONObject("lap").recordedLap(), o.getInt("length_m"), o.getDouble("step_m").toFloat(), o.getDouble("gap_s"),
+        o.getJSONArray("delta_s").floats(), o.getJSONObject("you").side(), o.getJSONObject("reference").side(),
+        width?.getJSONArray("left")?.floats(), width?.getJSONArray("right")?.floats(),
+        o.optJSONArray("sectors")?.floats()?.map { it.toDouble() } ?: emptyList(),
+        o.getJSONArray("corners").map {
+            Corner(
+                it.getInt("index"), it.getString("name"), it.getInt("from_m"), it.getInt("to_m"), it.getDouble("loss_s"),
+                it.getDouble("entry_loss_s"), it.getDouble("exit_loss_s"), it.getString("fix"),
+                it.getJSONObject("you").cornerSide(), it.getJSONObject("reference").cornerSide(),
+            )
+        },
+        o.getJSONArray("ranked").let { r -> (0 until r.length()).map(r::getInt) },
+        against.getString("kind") == "best", against.optInt("from_laps"),
+    )
+}

@@ -26,6 +26,10 @@ class Store:
         self.db.row_factory = sqlite3.Row
         with self.lock, self.db:
             self.db.executescript(SCHEMA)
+            have = {r["name"] for r in self.db.execute("PRAGMA table_info(goals)")}
+            for col in ("lap_id", "corner_index"):  # added in 0.2.0
+                if col not in have:
+                    self.db.execute(f"ALTER TABLE goals ADD COLUMN {col} INTEGER")
 
     def _q(self, sql, *a):
         with self.lock:
@@ -62,9 +66,9 @@ class Store:
     def delete_lap(self, lap_id):
         self._w("DELETE FROM laps WHERE id=?", lap_id)
 
-    def set_goal(self, combo, corner, fix, loss):
-        return self._w("INSERT INTO goals(created,car,track,layout,corner,fix,loss_s)"
-                       " VALUES(?,?,?,?,?,?,?)", time.time(), *combo, corner, fix, loss)
+    def set_goal(self, combo, corner, fix, loss, lap_id, corner_index):
+        return self._w("INSERT INTO goals(created,car,track,layout,corner,fix,loss_s,lap_id,corner_index)"
+                       " VALUES(?,?,?,?,?,?,?,?,?)", time.time(), *combo, corner, fix, loss, lap_id, corner_index)
 
     def goal(self):
         r = self._q("SELECT * FROM goals ORDER BY id DESC LIMIT 1")

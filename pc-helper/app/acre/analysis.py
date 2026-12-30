@@ -143,6 +143,10 @@ class LapTrace:
         self.brake = pick(data["brake"])
         self.off = pick(off)
         self.gear = [round(g) for g in pick(data["gear"])]
+        # Stations where the game moved on to the next timing sector.
+        sec = data.get("sector") or ()
+        self.sectors = [round((s[i] - s0) / ds) for i in range(1, len(sec))
+                        if sec[i] == sec[i - 1] + 1 and s0 < s[i] < end]
 
 
 def _pct(a, p):
@@ -253,7 +257,10 @@ class Ideal:
                       for x, u in zip(acc, v)]
         self.gas = [0.0 if b else min(1.0, max(0.0, (x + .6) / (at(grip.acc, u) + .6)))
                     for x, u, b in zip(acc, v, self.brake)]
-        self.gas = [1.0 if g > .9 else g for g in self.gas]
+        # At top speed the car no longer accelerates, but the throttle is still flat.
+        cap = max(v)
+        self.gas = [1.0 if g > .9 or (u > cap * .995 and not b) else g
+                    for g, u, b in zip(self.gas, v, self.brake)]
 
     def trace(self, line, k0):
         """The same shape as LapTrace, starting from the same station."""
@@ -396,6 +403,13 @@ def compare(line, me, ref, sections=()):
     return delta, corners
 
 
+def sector_losses(me, delta):
+    if not me.sectors:
+        return []
+    cuts = [0, *me.sectors, len(delta) - 1]
+    return [round(delta[b] - delta[a], 3) for a, b in zip(cuts, cuts[1:])]
+
+
 def report(line, me, ref, sections=()):
     delta, corners = compare(line, me, ref, sections)
     n, k0 = line.n, me.k0
@@ -410,5 +424,5 @@ def report(line, me, ref, sections=()):
         "gap_s": round(delta[-1], 3), "you": side(me), "reference": side(ref),
         "width": {"left": r1([line.left[j] for j in ix]), "right": r1([line.right[j] for j in ix])}
         if line.left else None,
-        "corners": corners,
+        "sectors": sector_losses(me, delta), "corners": corners,
         "ranked": [c["index"] for c in sorted(corners, key=lambda c: -c["loss_s"])]}

@@ -116,7 +116,7 @@ class Driver:
             p, q = self.p[i], self.p[(i + 1) % n]
             v, a = self.v[i], self.a[i]
             hold = POWER / max(v, 8) - .0006 * v * v
-            yield dict(status=2, session=3, completedLaps=laps_done, iLastTime=last_ms,
+            yield dict(status=2, session=3, completedLaps=laps_done, currentSectorIndex=min(2, int(3 * t / self.lap_s)), iLastTime=last_ms,
                        iCurrentTime=int(t * 1000), normalizedCarPosition=(self.cum[i] + f * self.ds[i]) / self.L,
                        x=p[0] + (q[0] - p[0]) * f, z=p[1] + (q[1] - p[1]) * f, speedKmh=v * 3.6,
                        gas=1.0 if a > .8 * min(9, hold) else (.4 if a > -2 else 0.0),
@@ -132,7 +132,7 @@ def to_blocks(d, packet, car="test_car", track="testring", layout=""):
     p.gas, p.brake, p.speedKmh, p.gear = d["gas"], d["brake"], d["speedKmh"], 4
     p.accG[0], p.accG[2] = d["lat"], d["lon"]
     p.numberOfTyresOut = d.get("tyres_out", 0)
-    for k in ("status", "session", "completedLaps", "iLastTime", "iCurrentTime", "normalizedCarPosition"):
+    for k in ("status", "session", "completedLaps", "currentSectorIndex", "iLastTime", "iCurrentTime", "normalizedCarPosition"):
         setattr(g, k, d[k])
     g.isInPit = d.get("pit", 0)
     g.carCoordinates[0], g.carCoordinates[2] = d["x"], d["z"]

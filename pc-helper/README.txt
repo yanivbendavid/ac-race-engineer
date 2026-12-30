@@ -14,6 +14,10 @@ SET UP
    It remembers the folder.
 5. Leave the window open and drive. Each full lap appears in the window.
 
+CONNECT YOUR PHONE
+Open the Race Engineer app on the same Wi-Fi, choose this PC and enter the
+pairing code shown in the helper's window.
+
 WHAT IS RECORDED
 Full laps only. Out laps, laps through the pits and restarted laps are
 skipped. Laps with all four wheels off the track are marked.

@@ -1,5 +1,6 @@
 """Everything the phone can ask for, independent of HTTP."""
 import threading
+import time
 from collections import OrderedDict, defaultdict
 
 from . import VERSION, cm
@@ -53,7 +54,11 @@ class Service:
         rec = defaultdict(list)
         for l in self.store.laps((s["car"], s["track"], s["layout"]), 5000):
             rec[l["time_ms"]].append(l["id"])
-        parts = [{**p, "laps": [{**l, "recorded_id": next(iter(rec.get(l["time_ms"], [])), None)}
+
+        def take(ms):  # laps with the same time each keep their own recording
+            ids = rec.get(ms)
+            return None if not ids else ids.pop() if len(ids) > 1 else ids[0]
+        parts = [{**p, "laps": [{**l, "recorded_id": take(l["time_ms"])}
                                 for l in p["laps"]]} for p in s["parts"]]
         return self._summary(s) | {"parts": parts}
 
@@ -119,7 +124,10 @@ class Service:
             combo = (s["car"], s["track"], s["layout"])
             before = [cm.best_ms(o) for o in rows[1:] if (o["car"], o["track"], o["layout"]) == combo]
             old = min((b for b in before if b), default=None)
-            top = self.store.quickest(combo)
+            # The lap shown on the screen if it was recorded, else the best one here.
+            best = cm.best_ms(s)
+            top = ([l for l in self.store.laps(combo, 5000) if l["time_ms"] == best]
+                   or self.store.quickest(combo))
             out["last"] = self._summary(s) | {"previous_best_ms": old,
                                               "review_lap_id": top[0]["id"] if top else None}
         g = self.store.goal()
@@ -132,11 +140,14 @@ class Service:
         if not 0 <= corner_index < len(r["corners"]):
             raise NotFound("No such corner.")
         c, l = r["corners"][corner_index], r["lap"]
-        self.store.set_goal((l["car"], l["track"], l["layout"]), c["name"], c["fix"], c["loss_s"])
+        self.store.set_goal((l["car"], l["track"], l["layout"]), c["name"], c["fix"], c["loss_s"],
+                            lap_id, corner_index)
         return self.home()["goal"]
 
-    def stats(self, combo=None):
+    def stats(self, combo=None, days=None):
         rows = self.sessions.all()
+        if days:
+            rows = [s for s in rows if s["date"] >= time.time() - days * 86400]
         cars, laps, ms, metres, unknown = defaultdict(float), 0, 0, 0.0, 0
         for s in rows:
             ls = cm.session_laps(s)

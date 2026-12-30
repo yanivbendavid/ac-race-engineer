@@ -101,6 +101,7 @@ class Frame:
     lon_g: float
     tyres_out: int
     in_pit: bool
+    sector: int = 0
 
 
 def to_frame(p, g, s):
@@ -111,7 +112,7 @@ def to_frame(p, g, s):
         x=g.carCoordinates[0], z=g.carCoordinates[2], speed=p.speedKmh / 3.6,
         gas=p.gas, brake=p.brake, steer=p.steerAngle, gear=p.gear - 1,
         lat_g=p.accG[0], lon_g=p.accG[2], tyres_out=p.numberOfTyresOut,
-        in_pit=bool(g.isInPit or g.isInPitLane))
+        in_pit=bool(g.isInPit or g.isInPitLane), sector=g.currentSectorIndex)
 
 
 class _Block:

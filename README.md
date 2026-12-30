@@ -1,11 +1,40 @@
 # AC Race Engineer
 
-Lap coaching for Assetto Corsa: a Windows helper records your laps and serves
-them to an Android app over home Wi-Fi. The app isn't built yet.
+Lap coaching for Assetto Corsa. A Windows helper records your laps, and an
+Android app shows your line against the ideal one, corner by corner.
 
-- `pc-helper/`: the helper. See `pc-helper/README.txt` for setup.
-- Tests: `python3 pc-helper/tests/test_helper.py` (Python 3.13, no packages needed)
-- Windows zip: `python3 pc-helper/build.py python-3.13.9-embed-amd64.zip out.zip`,
-  using the embeddable Python from python.org.
+- `pc-helper/`: runs on the gaming PC. Setup is in `pc-helper/README.txt`.
+- `android-app/`: the phone app, Android 8 or newer.
 
 Tested with simulated laps, not yet with the real game.
+
+## Connect the phone
+
+1. Run `helper.bat` on the PC, with the phone on the same Wi-Fi.
+2. Open the app, choose your PC and enter the pairing code from the helper's window.
+
+The phone and PC talk over plain HTTP, so use this on a home network you trust.
+The app refuses addresses outside private networks, and the helper refuses
+devices from outside them.
+
+## Work on it
+
+Helper (Python 3.13, no packages needed):
+
+    python3 pc-helper/tests/test_helper.py
+    python3 pc-helper/tests/demo_server.py --code 123456     # made-up laps, no game needed
+    python3 pc-helper/build.py python-3.13.9-embed-amd64.zip out.zip
+
+App (JDK 17 or newer, Android SDK 36):
+
+    cd android-app
+    ./gradlew test                                           # quick tests
+    ./gradlew test -Dacre.server=127.0.0.1:9680              # whole app against the demo server
+    ./gradlew assembleRelease
+
+Release builds are signed when `android-app/keystore.properties` exists, with
+`storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Keep that file and
+the key out of git. Android only installs an update signed with the same key.
+
+The Saira fonts are under the SIL Open Font License, in
+`android-app/app/src/main/assets/SAIRA_OFL.txt`.

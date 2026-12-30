@@ -229,12 +229,44 @@ class EndToEnd(unittest.TestCase):
             if i not in (self.brake_at, self.apex_at):
                 self.assertLess(abs(c["loss_s"]), .06, c)
 
+    def test_sectors_add_up(self):
+        r = self.call(f"laps/{self.laps()['poor']}/analysis?against=best")[1]
+        self.assertEqual(len(r["sectors"]), 3)
+        self.assertAlmostEqual(sum(r["sectors"]), r["gap_s"], delta=.004)
+
+    def test_data_from_first_version(self):
+        import sqlite3
+        import zlib
+        from acre.recorder import COLUMNS
+        d = self.store.lap_data(self.laps()["good"])
+        n = len(d["t"])
+        old = zlib.compress(n.to_bytes(4, "little") + b"".join(d[c].tobytes() for c in COLUMNS[:-1]))
+        got = unpack(old)
+        self.assertNotIn("sector", got)
+        self.assertEqual(got["lon"], d["lon"])
+        from acre.analysis import LapTrace
+        self.assertEqual(LapTrace(Line(self.pts), got, self.good_ms).sectors, [])
+        with tempfile.TemporaryDirectory() as t:
+            db = sqlite3.connect(t + "/a.db")
+            db.execute("CREATE TABLE goals(id INTEGER PRIMARY KEY, created REAL, car TEXT, track TEXT,"
+                       " layout TEXT, corner TEXT, fix TEXT, loss_s REAL)")
+            db.execute("INSERT INTO goals VALUES(1,0,'c','t','','T1','x',.1)")
+            db.commit()
+            db.close()
+            s = Store(t + "/a.db")
+            self.assertIsNone(s.goal()["lap_id"])
+            s.db.close()
+
     def test_against_ideal(self):
         code, r = self.call(f"laps/{self.laps()['good']}/analysis")
         self.assertEqual(code, 200, r)
         ref = r["reference"]["time_ms"]
         self.assertTrue(.95 * self.good_ms < ref < self.good_ms, (ref, self.good_ms))
         self.assertEqual(r["compared_with"]["estimated"], True)
+        top = max(r["reference"]["kmh"])
+        for v, g, b in zip(r["reference"]["kmh"], r["reference"]["gas"], r["reference"]["brake"]):
+            if v > top - .5 and not b:
+                self.assertEqual(g, 1)
         self.assertEqual(len(r["corners"]), self.n_corners)
         n = len(r["you"]["x"])
         for k in ("x", "y", "kmh", "gas", "brake"):
@@ -253,8 +285,12 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(h["last"]["best_ms"], self.good_ms)
         self.assertEqual(h["last"]["previous_best_ms"], self.good_ms + 900)
         self.assertEqual(h["last"]["track_name"], "Test Ring")
+        shown = next(l for l in self.call("laps")[1]["laps"] if l["id"] == h["last"]["review_lap_id"])
+        self.assertEqual(shown["time_ms"], h["last"]["best_ms"])
         g = self.call("goal", {"lap_id": self.laps()["poor"], "corner": 1})[1]
         self.assertEqual(self.call("home")[1]["goal"]["corner"], g["corner"])
+        self.assertEqual((g["lap_id"], g["corner_index"]), (self.laps()["poor"], 1))
+        self.assertEqual(self.call("stats?days=1")[0], 200)
         s = self.call("stats")[1]
         self.assertEqual(s["laps"], 5)
         self.assertEqual(s["km"], round(5 * self.length / 1000))

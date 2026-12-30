@@ -1,0 +1,170 @@
+package app.acraceengineer
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun HomeScreen(app: AppModel) {
+    val l = load("home") { app.get("home", ::parseHome) }
+    Loaded(l) { h ->
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Box(Modifier.fillMaxWidth().height(368.dp).clipToBounds(), Alignment.BottomStart) {
+                Image(painterResource(R.drawable.garage), null, Modifier.fillMaxSize(), Alignment.Center, ContentScale.Crop)
+                Box(Modifier.fillMaxWidth().height(180.dp).background(Brush.verticalGradient(listOf(Color.Transparent, C.bg))))
+                h.last?.let { s ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.Bottom) {
+                        Column(Modifier.weight(1f)) {
+                            T(s.combo.trackName, 28, 600, lines = 2)
+                            T("${s.combo.carName}, ${plural(s.laps, "lap")}", 14, color = Color(0xFFD5DAE0), lines = 1)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            N(s.bestMs?.let(::lapTime) ?: "No clean lap", if (s.bestMs != null) 42 else 24)
+                            val old = h.previousBestMs
+                            if (s.bestMs != null && old != null) {
+                                val d = (s.bestMs - old) / 1000.0
+                                T(
+                                    if (d < 0) "${secs(d)} under your old best" else if (d == 0.0) "Equals your best" else "${secs(d)} off your best",
+                                    14, color = if (d < 0) C.throttle else C.soft,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            SavedNote(l)
+            val last = h.last
+            if (last == null) {
+                Message("No sessions yet", "Finish a session in Content Manager and it appears here.")
+            } else {
+                val id = h.reviewLapId
+                if (id != null) RedButton("Review best lap", Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { app.open(Screen.LapMap(id)) }
+                else Message("No driving line for this track yet", "Run the helper while you drive a full lap here to see your line.")
+            }
+            h.goal?.let { GoalRow(app, it) }
+            if (h.earlier.isNotEmpty()) {
+                T("Earlier sessions", 17, 600, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp))
+                h.earlier.forEachIndexed { i, s ->
+                    if (i > 0) Box(Modifier.padding(horizontal = 20.dp)) { Rule() }
+                    SessionRowView(app, s)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SessionRowView(app: AppModel, s: SessionRow) =
+    ListRow(s.combo.trackName, "${s.combo.carName}, ${plural(s.laps, "lap")}", s.bestMs?.let(::lapTime) ?: "–") { app.open(Screen.Session(s.id)) }
+
+@Composable
+private fun GoalRow(app: AppModel, g: Goal) {
+    val open = if (g.lapId != null && g.cornerIndex != null) ({ app.open(Screen.Coach(g.lapId, g.cornerIndex)) }) else null
+    Row(
+        Modifier.fillMaxWidth().let { if (open != null) it.clickable(role = Role.Button, onClick = open) else it }
+            .heightIn(min = 88.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+        Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+    ) {
+        if (g.lapId != null && g.cornerIndex != null) {
+            val a = load(g) { app.analysis(g.lapId, false, false) }.reply?.value
+            val c = a?.corners?.getOrNull(g.cornerIndex)
+            Box(Modifier.size(72.dp).clipToBounds().let { m ->
+                if (a == null || c == null) m else m.drawWithCache {
+                    val map = TrackMap(a, cornerRange(a, c), size, 8.dp.toPx(), 1.2.dp.toPx(), false)
+                    onDrawBehind { drawTrack(map, a, C.rule, null, 2.5.dp.toPx(), 0f) }
+                }
+            })
+        }
+        Column(Modifier.weight(1f)) {
+            T("Next goal: ${g.corner}", 17, 600)
+            T("${g.fix}, worth ${secs(g.lossS)}", 14, color = C.soft)
+            T(g.combo.trackName, 14, color = C.dim, lines = 1)
+        }
+        if (open != null) Glyph(Icon.next, C.soft)
+    }
+}
+
+@Composable
+fun Header(title: String, detail: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    IconBtn(Icon.back, "Back", onClick = onBack)
+    Column(Modifier.weight(1f).padding(start = 4.dp)) {
+        T(title, 20, 600, lines = 1)
+        T(detail, 13, color = C.dim, lines = 1)
+    }
+    actions()
+}
+
+@Composable
+fun SessionScreen(app: AppModel, at: Screen.Session) {
+    val l = load(at) { app.get("sessions/${at.id}", ::parseSession) }
+    Column(Modifier.fillMaxSize()) {
+        val s = l.reply?.value
+        Header(s?.row?.combo?.trackName ?: "Session", s?.let { "${it.row.combo.carName}, ${dayTime(it.row.date)}" } ?: "", app::back)
+        SavedNote(l)
+        Loaded(l) { d ->
+            LazyColumn {
+                items(d.laps) { lap ->
+                    val best = lap.timeMs == d.row.bestMs && lap.cuts == 0
+                    val notes = listOfNotNull(
+                        lap.part.ifEmpty { null }, "track limits".takeIf { lap.cuts > 0 }, "best".takeIf { best },
+                        "no driving line".takeIf { lap.recordedId == null },
+                    )
+                    ListRow("Lap ${lap.n}", notes.joinToString(", "), lapTime(lap.timeMs), if (best) C.throttle else C.text,
+                        lap.recordedId?.let { id -> { app.open(Screen.LapMap(id)) } })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LapsScreen(app: AppModel) {
+    val l = load("laps") { app.get("laps?limit=200", ::parseLaps) }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Box(Modifier.heightIn(min = 64.dp).padding(horizontal = 20.dp), Alignment.CenterStart) { T("Recorded laps", 26, 600) }
+        SavedNote(l)
+        Loaded(l) { laps ->
+            if (laps.isEmpty()) Message("Nothing recorded yet", "Keep the helper running on your PC while you drive. Every full lap appears here with its driving line.")
+            val best = remember(laps) { laps.filter { it.cuts == 0 }.groupBy { it.combo }.mapValues { (_, v) -> v.minOf { it.timeMs } } }
+            LazyColumn {
+                items(laps, { it.id }) { lap ->
+                    ListRow(
+                        lap.combo.trackName, "${lap.combo.carName}, ${dayTime(lap.started)}" + if (lap.cuts > 0) ", track limits" else "",
+                        lapTime(lap.timeMs), if (lap.cuts == 0 && best[lap.combo] == lap.timeMs) C.throttle else C.text,
+                    ) { app.open(Screen.LapMap(lap.id)) }
+                }
+            }
+        }
+    }
+}

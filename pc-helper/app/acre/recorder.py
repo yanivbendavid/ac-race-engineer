@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 
 from .shm import LIVE, REPLAY, OFF
 
-COLUMNS = ("t", "x", "z", "pos", "v", "gas", "brake", "steer", "gear", "lat", "lon")
+COLUMNS = ("t", "x", "z", "pos", "v", "gas", "brake", "steer", "gear", "lat", "lon",
+           "sector")  # added in 0.2.0: always add columns at the end
 
 
 @dataclass
@@ -25,7 +26,7 @@ class Lap:
 
     def add(self, f):
         for c, v in zip(COLUMNS, (f.t_ms / 1000, f.x, f.z, f.pos, f.speed, f.gas, f.brake,
-                                  f.steer, f.gear, f.lat_g, f.lon_g)):
+                                  f.steer, f.gear, f.lat_g, f.lon_g, f.sector)):
             self.data[c].append(v)
 
 
@@ -39,7 +40,8 @@ def unpack(blob):
     raw = zlib.decompress(blob)
     n = int.from_bytes(raw[:4], "little")
     out = {}
-    for i, c in enumerate(COLUMNS):
+    stored = (len(raw) - 4) // (n * 4) if n else len(COLUMNS)
+    for i, c in enumerate(COLUMNS[:stored]):
         a = array.array("f")
         a.frombytes(raw[4 + i * n * 4:4 + (i + 1) * n * 4])
         out[c] = a
