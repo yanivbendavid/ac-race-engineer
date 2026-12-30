@@ -9,7 +9,7 @@ from .shm import SESSION_NAMES
 
 GRIP_LAPS = 5
 RECENT_LAPS = 10
-SLOW = 1.07   # laps slower than this times the best were not pushed
+SLOW = 1.10   # laps slower than this times the best were not pushed
 
 
 class NotFound(Exception):

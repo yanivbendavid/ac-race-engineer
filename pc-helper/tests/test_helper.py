@@ -436,6 +436,18 @@ class SeveralLaps(unittest.TestCase):
         self.drive(svc, self.clean, cuts=1)
         self.assertEqual(svc.coach()["focus"]["laps_used"], 3)
 
+    def test_laps_up_to_110_percent_count(self):
+        svc = self.service()
+        best = self.drive(svc, self.clean, self.clean, self.clean)[0]
+        ms = svc.store.lap(best)["time_ms"]
+        blob, combo = svc.store.lap_blob(best), ("test_car", "testring", "")
+        for share in (1.09, 1.11):
+            svc.store._w("INSERT INTO laps(car,track,layout,session,started,time_ms,cuts,samples,data)"
+                         " VALUES(?,?,?,0,5000,?,0,1,?)", *combo, round(ms * share), blob)
+        used = [l["time_ms"] for l in svc._pushed(combo)[1]]
+        self.assertIn(round(ms * 1.09), used)
+        self.assertNotIn(round(ms * 1.11), used)
+
     def test_best_corners(self):
         svc = self.service()
         a, b = G.Driver(self.pts, [self.apex(5, .88)]), G.Driver(self.pts, [self.apex(2, .85)])
