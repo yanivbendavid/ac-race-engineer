@@ -19,7 +19,7 @@ data class Habit(val corner: String, val cornerIndex: Int, val laps: Int, val of
 
 /** What several laps have in common, and how the goal corner went since the goal was set. */
 data class Coaching(
-    val trackName: String?, val habits: List<Habit>, val lapsUsed: Int, val bestMs: Int?, val bestCornersMs: Int?, val note: String?,
+    val trackName: String?, val carName: String?, val habits: List<Habit>, val lapsUsed: Int, val bestMs: Int?, val bestCornersMs: Int?, val note: String?,
     val goalLaps: Int?, val goalGainS: Double?,
 )
 
@@ -33,6 +33,8 @@ data class SessionLap(val part: String, val n: Int, val timeMs: Int, val cuts: I
 data class SessionDetail(val row: SessionRow, val laps: List<SessionLap>)
 
 data class RecordedLap(val id: Int, val combo: Combo, val timeMs: Int, val cuts: Int, val started: Long, val session: String)
+
+data class Driven(val combo: Combo, val laps: Int, val recorded: Int, val last: Long, val bestMs: Int?)
 
 data class Status(
     val sessions: Int, val tracksWithLine: Int, val recordedLaps: Int, val driving: Boolean,
@@ -64,10 +66,11 @@ data class Corner(
 class Analysis(
     val lap: RecordedLap, val lengthM: Int, val stepM: Float, val gapS: Double, val delta: FloatArray,
     val you: Side, val ref: Side, val left: FloatArray?, val right: FloatArray?, val sectors: List<Double>,
-    val corners: List<Corner>, val ranked: List<Int>, val againstBest: Boolean, val fromLaps: Int,
+    val corners: List<Corner>, val ranked: List<Int>, val against: String, val againstStarted: Long?, val fromLaps: Int,
 ) {
     val size get() = ref.x.size
-    val refName get() = if (againstBest) "Best" else "Ideal"
+    val refName get() = when (against) { "best" -> "Best"; "lap" -> "Other"; else -> "Ideal" }
+    val refLap get() = when (against) { "best" -> "best lap"; "lap" -> "other lap"; else -> "ideal lap" }
     fun station(m: Int) = (m / stepM).toInt().coerceIn(0, size - 1)
 }
 
@@ -102,7 +105,7 @@ fun parseCoaching(o: JSONObject): Coaching {
     val f = o.obj("focus")
     val g = o.obj("goal_result")
     return Coaching(
-        f?.getString("track_name"),
+        f?.getString("track_name"), f?.getString("car_name"),
         f?.getJSONArray("habits")?.map {
             Habit(
                 it.getString("corner"), it.getInt("corner_index"), it.getInt("laps"), it.getInt("of"), it.getDouble("typical_loss_s"),
@@ -132,6 +135,9 @@ fun parseSession(o: JSONObject) = SessionDetail(
         }
     }.flatten(),
 )
+
+fun parseCombos(o: JSONObject) =
+    o.getJSONArray("combos").map { Driven(it.combo(), it.getInt("laps"), it.getInt("recorded"), it.date("last"), it.int("best_ms")) }
 
 fun parseLaps(o: JSONObject) = o.getJSONArray("laps").map { it.recordedLap() }
 
@@ -178,6 +184,6 @@ fun parseAnalysis(o: JSONObject): Analysis {
             )
         },
         o.getJSONArray("ranked").let { r -> (0 until r.length()).map(r::getInt) },
-        against.getString("kind") == "best", against.optInt("from_laps"),
+        against.getString("kind"), if (against.has("started")) against.date("started") else null, against.optInt("from_laps"),
     )
 }

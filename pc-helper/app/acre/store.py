@@ -50,6 +50,10 @@ class Store:
                            " ORDER BY id DESC LIMIT ?", *combo, limit)
         return self._q(f"SELECT {META} FROM laps ORDER BY id DESC LIMIT ?", limit)
 
+    def combos(self):
+        return self._q("SELECT car, track, layout, COUNT(*) laps, MAX(started) last,"
+                       " MIN(CASE WHEN cuts=0 THEN time_ms END) best_ms FROM laps GROUP BY car, track, layout")
+
     def lap(self, lap_id):
         r = self._q(f"SELECT {META} FROM laps WHERE id=?", lap_id)
         return r[0] if r else None

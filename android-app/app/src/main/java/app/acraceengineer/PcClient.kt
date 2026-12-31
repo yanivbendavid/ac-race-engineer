@@ -41,6 +41,13 @@ class AddressError(message: String) : IOException(message)
 /** A reply, and when it was saved if the PC couldn't be reached just now. */
 data class Reply<T>(val value: T, val savedAt: Long? = null)
 
+/** For requests about one car on one track. */
+fun Combo?.query(): String {
+    if (this == null) return ""
+    fun e(s: String) = URLEncoder.encode(s, "UTF-8")
+    return "car=${e(car)}&track=${e(track)}&layout=${e(layout)}"
+}
+
 /** "192.168.1.24", "192.168.1.24:9680" or "gaming-pc.local", or null. */
 fun parseAddress(text: String): Pair<String, Int>? {
     val m = Regex("""(?:http://)?([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?/?""").matchEntire(text.trim()) ?: return null

@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun HomeScreen(app: AppModel) {
     val l = load("home") { app.get("home", ::parseHome) }
-    val coaching = load("coach") { app.get("coach", ::parseCoaching) }
+    val coaching = load("coach" to app.focus) { app.get("coach" + app.focus.query().let { if (it.isEmpty()) "" else "?$it" }, ::parseCoaching) }
     val scroll = rememberScrollState()
     Loaded(l) { h ->
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
@@ -106,7 +106,7 @@ private fun GoalRow(app: AppModel, g: Goal, result: Coaching?) {
         Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
     ) {
         if (g.lapId != null && g.cornerIndex != null) {
-            val a = load(g) { app.analysis(g.lapId, false, false) }.reply?.value
+            val a = load(g) { app.analysis(g.lapId, null, false) }.reply?.value
             val c = a?.corners?.getOrNull(g.cornerIndex)
             Box(Modifier.size(72.dp).clipToBounds().let { m ->
                 if (a == null || c == null) m else m.drawWithCache {
@@ -135,7 +135,7 @@ private fun GoalRow(app: AppModel, g: Goal, result: Coaching?) {
 private fun Habits(app: AppModel, c: Coaching) {
     if (c.trackName == null) return
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).background(C.surface).padding(top = 16.dp, bottom = 8.dp)) {
-        T("Your habits at ${c.trackName}", 17, 600, modifier = Modifier.padding(horizontal = 20.dp))
+        FocusRow(app, "Your habits at ${c.trackName}", c.carName ?: "")
         if (c.note != null) T(c.note, 14, color = C.soft, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         else {
             T(
@@ -170,6 +170,20 @@ private fun Habits(app: AppModel, c: Coaching) {
             }
         }
     }
+}
+
+/** A heading that says which car and track it is about, and lets you choose another. */
+@Composable
+fun FocusRow(app: AppModel, title: String, car: String) = Row(
+    Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Choose car and track") { app.open(Screen.PickCombo) }
+        .heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 4.dp),
+    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) {
+        T(title, 17, 600, lines = 2)
+        T(car, 14, color = C.soft, lines = 1)
+    }
+    Glyph(Icon.down, C.soft, 24.dp)
 }
 
 @Composable

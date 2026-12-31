@@ -46,7 +46,7 @@ private val kinds = mapOf("apex" to "Corner speed", "brake" to "Braking", "throt
 fun StatsScreen(app: AppModel) {
     var days by rememberSaveable { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
-    val l = load(days) { app.get("stats?days=$days", ::parseStats) }
+    val l = load(days to app.focus) { app.get("stats?days=$days" + app.focus.query().let { if (it.isEmpty()) "" else "&$it" }, ::parseStats) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 20.dp, end = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             T("Stats", 26, 600)
@@ -71,6 +71,7 @@ fun StatsScreen(app: AppModel) {
                 val f = s.focus
                 if (f == null) Message("No sessions in this period", "Sessions you finish in Content Manager are counted here.")
                 else {
+                    Column(Modifier.background(C.surface).padding(top = 8.dp)) { FocusRow(app, f.combo.trackName, f.combo.carName) }
                     BestLaps(f)
                     Losses(f)
                 }
@@ -102,8 +103,8 @@ private fun Total(n: String, unit: String) = Column {
 private fun BestLaps(f: Focus) = Column(Modifier.fillMaxWidth().background(C.surface).padding(horizontal = 20.dp, vertical = 16.dp)) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            T("Best lap at ${f.combo.trackName}", 17, 600, lines = 2)
-            T((if (f.trend.size > 1) "Last ${f.trend.size} sessions, " else "") + f.combo.carName, 14, color = C.soft, lines = 1)
+            T("Best lap", 17, 600)
+            if (f.trend.size > 1) T("Last ${f.trend.size} sessions", 14, color = C.soft)
         }
         N(f.bestMs?.let(::lapTime) ?: "–", 28)
     }
@@ -140,7 +141,7 @@ private fun BestLaps(f: Focus) = Column(Modifier.fillMaxWidth().background(C.sur
 
 @Composable
 private fun Losses(f: Focus) = Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp)) {
-    T("Where you lose time at ${f.combo.trackName}", 17, 600)
+    T("Where you lose time", 17, 600)
     Spacer(Modifier.height(4.dp))
     if (f.lossByKind.isEmpty()) return@Column T(f.note ?: "Your best lap here matches the ideal.", 15, color = C.soft)
     val top = f.lossByKind.maxOf { it.second }

@@ -65,8 +65,27 @@ class Service:
                                 for l in p["laps"]]} for p in s["parts"]]
         return self._summary(s) | {"parts": parts}
 
-    def laps(self, limit=100):
-        return {"laps": [self._lap(l) for l in self.store.laps(limit=limit)]}
+    def laps(self, limit=100, combo=None):
+        return {"laps": [self._lap(l) for l in self.store.laps(combo, limit)]}
+
+    def combos(self):
+        """Every car and track driven, the latest first."""
+        out = {}
+        rows = [((s["car"], s["track"], s["layout"]), len(cm.session_laps(s)), s["date"], cm.best_ms(s))
+                for s in self.sessions.all()]
+        for key, laps, last, best in rows:
+            o = out.setdefault(key, {"laps": 0, "recorded": 0, "last": last, "best_ms": None})
+            o["laps"] += laps
+            o["best_ms"] = min((b for b in (o["best_ms"], best) if b), default=None)
+        for r in self.store.combos():
+            o = out.setdefault((r["car"], r["track"], r["layout"]),
+                               {"laps": 0, "recorded": 0, "last": r["last"] or 0, "best_ms": None})
+            o["recorded"] = r["laps"]
+            o["laps"] = max(o["laps"], r["laps"])   # recorded laps are usually in a session too
+            o["last"] = max(o["last"], r["last"] or 0)
+            o["best_ms"] = min((b for b in (o["best_ms"], r["best_ms"]) if b), default=None)
+        return {"combos": [self._named(dict(zip(("car", "track", "layout"), k)) | v)
+                           for k, v in sorted(out.items(), key=lambda t: -t[1]["last"])]}
 
     # -- analysis
     def _line(self, track, layout):
@@ -120,10 +139,10 @@ class Service:
                 if not l["cuts"] and l["time_ms"] <= top[0]["time_ms"] * SLOW and l["started"] > since]
         return top[0], rows[:RECENT_LAPS]
 
-    def coach(self):
-        """What several laps have in common, and whether the goal worked."""
+    def coach(self, combo=None):
+        """What several laps have in common, and whether the goal worked. Follows the latest session by default."""
         rows, laps = self.sessions.all(), self.store.laps(limit=1)
-        src = rows[0] if rows else laps[0] if laps else None
+        src = dict(zip(("car", "track", "layout"), combo)) if combo else rows[0] if rows else laps[0] if laps else None
         out = {"focus": None, "goal_result": self._goal_result()}
         if not src:
             return out
@@ -178,7 +197,11 @@ class Service:
             if against == "ideal":
                 ids, ideal = self._ideal(line, combo)
             else:
-                other = self.store.quickest(combo)[0]
+                other = self.store.quickest(combo)[0] if against == "best" else self.store.lap(against)
+                if not other:
+                    raise NotFound("No such lap.")
+                if (other["car"], other["track"], other["layout"]) != combo:
+                    raise AnalysisError("Only laps in the same car on the same track can be compared.")
                 ids = (other["id"],)
             key = (lap_id, against, ids)
             if key not in self.reports:
@@ -189,7 +212,8 @@ class Service:
                             "adjusted_to_best": ideal.adjusted}
                 else:
                     ref = self._trace(line, other)
-                    info = {"kind": "best", "estimated": False, "lap_id": other["id"]}
+                    info = {"kind": "best" if against == "best" else "lap", "estimated": False, "lap_id": other["id"],
+                            "started": other["started"]}
                 self.reports[key] = report(line, me, ref, self.content.sections(*combo[1:])) | {
                     "compared_with": info}
                 while len(self.reports) > 8:
@@ -250,6 +274,8 @@ class Service:
                 "trend": trend, "best_ms": min((t["best_ms"] for t in trend), default=None),
                 "ideal_ms": None, "loss_by_kind": None, "analysis_note": None}
             top = self.store.quickest(combo)
+            if top and not trend and not days and not top[0]["cuts"]:
+                focus["best_ms"] = top[0]["time_ms"]   # recorded, but not in Content Manager
             if top:
                 try:
                     r = self.analyse(top[0]["id"])

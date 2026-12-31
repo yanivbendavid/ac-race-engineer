@@ -21,7 +21,7 @@ fun circle(offset: Float, n: Int = 200, radius: Float = 100f): Analysis {
     val combo = Combo("c", "t", "", "Car", "Track")
     return Analysis(
         RecordedLap(1, combo, 60000, 0, 0, "Hotlap"), 628, 3.14f, .5, FloatArray(n + 1), side(radius - offset), side(radius),
-        FloatArray(n) { 4f }, FloatArray(n) { 6f }, emptyList(), emptyList(), emptyList(), false, 1,
+        FloatArray(n) { 4f }, FloatArray(n) { 6f }, emptyList(), emptyList(), emptyList(), "ideal", null, 1,
     )
 }
 

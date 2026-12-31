@@ -42,7 +42,7 @@ fun TelemetryScreen(app: AppModel, at: Screen.Telemetry) {
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     }
-    val l = load(at) { app.analysis(at.lapId, at.best, it) }
+    val l = load(at) { app.analysis(at.lapId, at.against, it) }
     val a = l.reply?.value
     if (a == null) return Column {
         Header("Telemetry", "", app::back)

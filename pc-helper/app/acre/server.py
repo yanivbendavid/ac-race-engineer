@@ -58,6 +58,10 @@ def _int(q, k, default, lo, hi):
         return default
 
 
+def _combo(q):
+    return (q["car"][0], q["track"][0], q.get("layout", [""])[0]) if "car" in q and "track" in q else None
+
+
 def make_handler(service, store, pairing, log=print):
     class Handler(BaseHTTPRequestHandler):
         server_version = "ACRaceEngineer"
@@ -128,7 +132,7 @@ def make_handler(service, store, pairing, log=print):
                 self.close_connection = True
             except Exception:
                 log(traceback.format_exc())
-                self._send(500, {"error": "Something went wrong on the PC. See its window for details."})
+                self._send(500, {"error": "Something went wrong on the PC. Its log has the details."})
 
         def _route(self, method, path, q, body):
             match (method, path):
@@ -141,19 +145,20 @@ def make_handler(service, store, pairing, log=print):
                 case ("GET", ["sessions", sid]):
                     return service.session(sid)
                 case ("GET", ["laps"]):
-                    return service.laps(_int(q, "limit", 100, 1, 500))
+                    return service.laps(_int(q, "limit", 100, 1, 500), _combo(q))
+                case ("GET", ["combos"]):
+                    return service.combos()
                 case ("GET", ["laps", lid, "analysis"]) if lid.isdecimal():
                     against = q.get("against", ["ideal"])[0]
-                    if against not in ("ideal", "best"):
+                    if against.isdecimal():
+                        against = int(against)
+                    elif against not in ("ideal", "best"):
                         raise ValueError
                     return service.analyse(int(lid), against)
                 case ("GET", ["stats"]):
-                    combo = None
-                    if "car" in q and "track" in q:
-                        combo = (q["car"][0], q["track"][0], q.get("layout", [""])[0])
-                    return service.stats(combo, _int(q, "days", 0, 0, 36500))
+                    return service.stats(_combo(q), _int(q, "days", 0, 0, 36500))
                 case ("GET", ["coach"]):
-                    return service.coach()
+                    return service.coach(_combo(q))
                 case ("GET", ["live"]):
                     return service.live()
                 case ("POST", ["goal"]):

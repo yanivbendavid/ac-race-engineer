@@ -12,14 +12,19 @@ import androidx.lifecycle.AndroidViewModel
 import org.json.JSONObject
 import java.io.File
 
+const val OLD_HELPER = "Update the helper on your PC to version 0.4.0 or newer."
+
 enum class Tab { Home, Laps, Stats, Pc }
 
+/** against: null for the ideal line, "best", or the number of another lap. */
 sealed interface Screen {
     data object Live : Screen
     data class Session(val id: String) : Screen
-    data class LapMap(val lapId: Int, val best: Boolean = false) : Screen
-    data class Coach(val lapId: Int, val corner: Int, val best: Boolean = false) : Screen
-    data class Telemetry(val lapId: Int, val best: Boolean = false) : Screen
+    data class LapMap(val lapId: Int, val against: String? = null) : Screen
+    data class Coach(val lapId: Int, val corner: Int, val against: String? = null) : Screen
+    data class Telemetry(val lapId: Int, val against: String? = null) : Screen
+    data class PickLap(val lap: RecordedLap) : Screen
+    data object PickCombo : Screen
 }
 
 class AppModel(app: Application) : AndroidViewModel(app) {
@@ -36,6 +41,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     var tab by mutableStateOf(Tab.Home)
     val stack = mutableStateListOf<Screen>()
+
+    /** The car and track that habits and stats are about; null follows the latest session. */
+    var focus by mutableStateOf<Combo?>(null)
 
     fun open(s: Screen) { stack.add(s) }
     fun replace(s: Screen) { stack[stack.lastIndex] = s }
@@ -58,6 +66,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         client.forget()
         analyses.clear()
         stack.clear()
+        focus = null
         token = null
         notice = why
         pc = null
@@ -68,10 +77,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val analyses = LinkedHashMap<String, Reply<Analysis>>()
 
     /** The coach and telemetry screens reuse what the lap map just loaded. */
-    suspend fun analysis(lapId: Int, best: Boolean, fresh: Boolean): Reply<Analysis> {
-        val path = "laps/$lapId/analysis" + if (best) "?against=best" else ""
+    suspend fun analysis(lapId: Int, against: String?, fresh: Boolean): Reply<Analysis> {
+        val path = "laps/$lapId/analysis" + if (against != null) "?against=$against" else ""
         if (!fresh) analyses[path]?.let { return it }
-        return get(path, ::parseAnalysis).also {
+        val reply = try { get(path, ::parseAnalysis) } catch (e: PcError) {
+            throw if (e.status == 400 && against != null) PcError(OLD_HELPER, 400) else e
+        }
+        return reply.also {
             analyses[path] = it
             if (analyses.size > 4) analyses.remove(analyses.keys.first())
         }

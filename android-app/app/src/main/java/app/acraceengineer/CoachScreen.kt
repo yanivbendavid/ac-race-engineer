@@ -49,7 +49,7 @@ private fun ordinal(n: Int) = when (n) { 1 -> "Biggest loss"; 2 -> "2nd biggest 
 
 @Composable
 fun CoachScreen(app: AppModel, at: Screen.Coach) {
-    val l = load(at.lapId to at.best) { app.analysis(at.lapId, at.best, it) }
+    val l = load(at.lapId to at.against) { app.analysis(at.lapId, at.against, it) }
     val a = l.reply?.value
     val c = a?.corners?.getOrNull(at.corner)
     val rank = a?.ranked?.indexOf(at.corner) ?: -1
@@ -92,7 +92,7 @@ private fun CornerMap(a: Analysis, c: Corner, range: IntRange, modifier: Modifie
     val dp = LocalDensity.current.density
     val size = with(LocalDensity.current) { Size(maxWidth.toPx(), maxHeight.toPx()) }
     val map = remember(a, range, size) { TrackMap(a, range, size, 56 * dp, 3.6f * dp, false) }
-    val ref = if (a.againstBest) "Best" else "Ideal"
+    val ref = a.refName
     val tags = remember(a, c) {
         buildList {
             c.you.brakeM?.let { add(Tag(a.station(it), false, C.brake, "You brake", "${count(it)} m", C.loss)) }
@@ -163,15 +163,15 @@ private fun Advice(app: AppModel, at: Screen.Coach, a: Analysis, c: Corner, rang
     Spacer(Modifier.height(8.dp))
     ChartHead("Throttle", "You ${pct(a.you.gas[marker])}, $r ${pct(a.ref.gas[marker])}")
     Trace("Throttle through ${c.name}", range, a.you.gas, a.ref.gas, 0f, 1f, marker, 40.dp, C.throttle) { marker = it }
-    T("Slide along a chart to compare any point. White is the ${if (a.againstBest) "best lap" else "ideal lap"}.", 13, color = C.dim, modifier = Modifier.padding(vertical = 8.dp))
+    T("Slide along a chart to compare any point. White is the ${a.refLap}.", 13, color = C.dim, modifier = Modifier.padding(vertical = 8.dp))
 
     if (c.you.coastS >= .1) T(
-        String.format(java.util.Locale.US, "You're on neither pedal for %.1f s here, %s %.1f s.", c.you.coastS, if (a.againstBest) "on your best lap" else "the ideal lap", c.ref.coastS),
+        String.format(java.util.Locale.US, "You're on neither pedal for %.1f s here, %s %.1f s.", c.you.coastS, when (a.against) { "best" -> "on your best lap"; "lap" -> "on the other lap"; else -> "the ideal lap" }, c.ref.coastS),
         14, color = C.soft, modifier = Modifier.padding(bottom = 8.dp),
     )
 
     // Goals are always measured against the ideal line.
-    if (!at.best && c.lossS >= .03) {
+    if (at.against == null && c.lossS >= .03) {
         val scope = rememberCoroutineScope()
         var state by remember(c) { mutableStateOf("Set as next session goal") }
         var error by remember(c) { mutableStateOf<String?>(null) }

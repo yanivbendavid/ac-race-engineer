@@ -60,6 +60,13 @@ for i, bad in enumerate((slip, slip[:3], slip[:2], slip, slip[:1])):
         rec.feed(G.frame(f))
     last = round(drv.lap_s * 1000)
     times.append(last)
+# A second car, with the same laps a little slower.
+d = root / "content/cars/porsche/ui"
+d.mkdir(parents=True)
+d.joinpath("ui_car.json").write_text('{"name": "Porsche 911 GT3 Cup"}')
+for l in list(reversed(store.laps())):
+    store._w("INSERT INTO laps(car,track,layout,session,started,time_ms,cuts,samples,data) VALUES('porsche',?,?,?,?,?,?,?,?)",
+             l["track"], l["layout"], l["session"], l["started"] - 4e5, l["time_ms"] + 700, l["cuts"], l["samples"], store.lap_blob(l["id"]))
 now = datetime.now().replace(minute=15, second=0)
 for i in range(9, 0, -1):
     G.cm_session(root / "Sessions" / ((now - timedelta(days=3 * i)).strftime("%y%m%d-%H%M%S") + ".json"),

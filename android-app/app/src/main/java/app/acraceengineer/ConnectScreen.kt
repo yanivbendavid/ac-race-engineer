@@ -127,9 +127,9 @@ fun ConnectScreen(app: AppModel) {
                 for (pc in found) PcCard(pc, pc == chosen) { chosen = pc }
                 if (found.isEmpty() && searching) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(24.dp), C.red)
                 if (found.isEmpty() && !searching) for (tip in listOf(
-                    "The helper's window is open on your PC.",
+                    "The helper is running on your PC. Look for its red icon by the clock.",
                     "This phone is on your home Wi-Fi, not a guest network, with any VPN turned off.",
-                    "Windows lets the phone in. Run allow-phone.bat in the helper's folder, then start helper.bat again.",
+                    "Windows lets the phone in. Run allow-phone.bat in the helper's folder on your PC.",
                 )) Row(Modifier.padding(bottom = 10.dp), Arrangement.spacedBy(10.dp)) {
                     T("•", 15, color = C.soft)
                     T(tip, 15)
@@ -142,7 +142,7 @@ fun ConnectScreen(app: AppModel) {
             Step.Address -> {
                 T("Enter your PC's address", 26, 600)
                 T(
-                    "The helper's window on your PC shows it, next to Address of this PC.",
+                    "Click the helper's red icon by the clock on your PC to see it.",
                     15, color = C.soft, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
                 )
                 Field(address, { address = it; error = null }, "PC address", "192.168.1.24", KeyboardType.Uri, tryAddress)
@@ -154,7 +154,7 @@ fun ConnectScreen(app: AppModel) {
             Step.Code -> {
                 T("Enter the pairing code", 26, 600)
                 T(
-                    "It's in the helper's window on ${chosen?.name}.", 15, color = C.soft,
+                    "On ${chosen?.name}, click the helper's red icon by the clock.", 15, color = C.soft,
                     modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
                 )
                 Field(code, { code = it.filter(Char::isDigit).take(6); error = null }, "Pairing code", "000000", KeyboardType.NumberPassword) {
@@ -235,7 +235,7 @@ fun PcScreen(app: AppModel) {
             Rule(C.rule)
             Fact("Live game telemetry", if (offline) "PC not reachable" else if (s.driving) "Driving now" else "Starts when you drive")
             if (!s.managerFound || !s.gameFound)
-                T("The helper's window on your PC shows how to set the missing folder.", 14, color = C.soft, modifier = Modifier.padding(top = 8.dp))
+                T("README.txt in the helper's folder shows how to set the missing folder.", 14, color = C.soft, modifier = Modifier.padding(top = 8.dp))
         }
         Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
         RedButton(if (status.busy) "Checking…" else "Check again", enabled = !status.busy, onClick = status.retry)

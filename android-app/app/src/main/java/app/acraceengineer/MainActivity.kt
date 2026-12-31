@@ -69,6 +69,8 @@ fun Root(app: AppModel) {
                 is Screen.Session -> SessionScreen(app, top)
                 is Screen.LapMap -> LapMapScreen(app, top)
                 is Screen.Coach -> CoachScreen(app, top)
+                is Screen.PickLap -> PickLapScreen(app, top)
+                Screen.PickCombo -> PickComboScreen(app)
                 is Screen.Telemetry -> TelemetryScreen(app, top)
             }
         }

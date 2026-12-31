@@ -10,16 +10,18 @@ Tested with simulated laps, not yet with the real game.
 
 ## Connect the phone
 
-1. Run `helper.bat` on the PC, with the phone on the same Wi-Fi.
-2. Open the app, choose your PC and enter the pairing code from the helper's window.
+1. Run `helper.bat` on the PC, with the phone on the same Wi-Fi. It sits by the
+   Windows clock, and can start with Windows.
+2. Open the app, choose your PC and enter the pairing code the helper shows.
 
 If the phone can't find the PC, run `allow-phone.bat` once to let it through
-Windows Firewall, or type the address shown in the helper's window.
+Windows Firewall, or type the address the helper shows.
 
 ## What it does
 
-- Reviews a lap against the ideal line or your best lap, corner by corner.
+- Reviews a lap against the ideal line, your best lap or any other lap, corner by corner.
 - Finds habits: corners that cost time on most of your last 10 clean laps.
+- Shows habits and stats for any car and track you've driven.
 - Shows how a goal corner changed on the laps since you set it.
 - Adds up your best corners into one lap time.
 - Shows the gap to your best lap while you drive.

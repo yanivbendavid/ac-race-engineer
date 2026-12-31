@@ -54,20 +54,23 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LapMapScreen(app: AppModel, at: Screen.LapMap) {
-    val l = load(at) { app.analysis(at.lapId, at.best, true) }
+    val l = load(at) { app.analysis(at.lapId, at.against, true) }
     var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         val a = l.reply?.value
         Header(a?.lap?.combo?.trackName ?: "Lap", a?.let { "${it.lap.combo.carName}, ${dayTime(it.lap.started)}" } ?: "", app::back) {
-            if (a != null) IconBtn(Icon.chart, "Telemetry") { app.open(Screen.Telemetry(at.lapId, at.best)) }
+            if (a != null) IconBtn(Icon.chart, "Telemetry") { app.open(Screen.Telemetry(at.lapId, at.against)) }
             Box {
                 IconBtn(Icon.more, "Compare with", fill = true) { menu = true }
                 DropdownMenu(menu, { menu = false }, containerColor = C.raised) {
-                    for ((best, name) in listOf(false to "Compare with ideal line", true to "Compare with my best lap"))
+                    for ((against, name) in listOf(null to "Compare with ideal line", "best" to "Compare with my best lap", "" to "Compare with another lap")) {
+                        val on = if (against == "") at.against != null && at.against != "best" else against == at.against
                         DropdownMenuItem(
-                            { T(name, 16) }, { menu = false; app.replace(at.copy(best = best)) },
-                            trailingIcon = { if (best == at.best) Glyph(Icon.check, C.throttle, 20.dp) },
+                            { T(name, 16) },
+                            { menu = false; if (against != "") app.replace(at.copy(against = against)) else a?.let { app.open(Screen.PickLap(it.lap)) } },
+                            enabled = against != "" || a != null, trailingIcon = { if (on) Glyph(Icon.check, C.throttle, 20.dp) },
                         )
+                    }
                 }
             }
         }
@@ -76,12 +79,12 @@ fun LapMapScreen(app: AppModel, at: Screen.LapMap) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     if (maxWidth < 600.dp) Column {
-                        CircuitMap(d, Modifier.fillMaxWidth().height(370.dp)) { app.open(Screen.Coach(at.lapId, it, at.best)) }
+                        CircuitMap(d, Modifier.fillMaxWidth().height(370.dp)) { app.open(Screen.Coach(at.lapId, it, at.against)) }
                         Legend(d)
                         Results(app, at, d)
                     } else Row {
                         Column(Modifier.weight(1f)) {
-                            CircuitMap(d, Modifier.fillMaxWidth().height(370.dp)) { app.open(Screen.Coach(at.lapId, it, at.best)) }
+                            CircuitMap(d, Modifier.fillMaxWidth().height(370.dp)) { app.open(Screen.Coach(at.lapId, it, at.against)) }
                             Legend(d)
                         }
                         Box(Modifier.weight(1f)) { Results(app, at, d) }
@@ -100,7 +103,7 @@ private fun Legend(a: Analysis) = FlowRow(
     Key(C.throttle, "Throttle")
     Key(C.coast, "Coasting")
     Key(C.brake, "Braking")
-    Key(C.text, if (a.againstBest) "Best lap" else "Ideal line", 2.dp)
+    Key(C.text, when (a.against) { "best" -> "Best lap"; "lap" -> "Other lap"; else -> "Ideal line" }, 2.dp)
     T("Track width enlarged", 13, color = C.dim)
 }
 
@@ -110,7 +113,7 @@ fun CircuitMap(a: Analysis, modifier: Modifier, onCorner: (Int) -> Unit) = BoxWi
     val size = with(density) { Size(maxWidth.toPx(), maxHeight.toPx()) }
     val dp = density.density
     val map = remember(a, size) { TrackMap(a, 0 until a.size, size, 34 * dp, 1.15f * dp, true) }
-    Box(Modifier.fillMaxSize().semantics { contentDescription = "Your line around ${a.lap.combo.trackName} against the ${if (a.againstBest) "best lap" else "ideal line"}" }
+    Box(Modifier.fillMaxSize().semantics { contentDescription = "Your line around ${a.lap.combo.trackName} against the ${if (a.against == "ideal") "ideal line" else a.refLap}" }
         .drawBehind {
             drawTrack(map, a, Color(0xFF2B3037), null, 2.75.dp.toPx(), 1.3.dp.toPx())
             val d = map.line[1] - map.line[0]
@@ -157,7 +160,8 @@ private fun Results(app: AppModel, at: Screen.LapMap, a: Analysis) = Column(
         }
     }
     T(
-        if (a.againstBest) "Compared with your best recorded lap here."
+        if (a.against == "best") "Compared with your best recorded lap here."
+        else if (a.against == "lap") "Compared with your lap from ${dayTime(a.againstStarted ?: a.lap.started)}."
         else "Ideal time estimated from your ${if (a.fromLaps == 1) "best lap" else "${a.fromLaps} best laps"} in this car.",
         13, color = C.dim, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
     )
@@ -174,7 +178,7 @@ private fun Results(app: AppModel, at: Screen.LapMap, a: Analysis) = Column(
         val c = a.corners[idx]
         Row(
             Modifier.fillMaxWidth().background(if (i == 0) C.raised else Color.Transparent)
-                .clickable(role = Role.Button) { app.open(Screen.Coach(at.lapId, idx, at.best)) }
+                .clickable(role = Role.Button) { app.open(Screen.Coach(at.lapId, idx, at.against)) }
                 .heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {

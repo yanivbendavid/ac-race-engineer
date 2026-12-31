@@ -12,9 +12,9 @@ from pathlib import Path
 
 import sim_game as G
 from acre import cm, content, server, shm
-from acre.analysis import Line
+from acre.analysis import AnalysisError, Line
 from acre.recorder import Recorder, pack, unpack
-from acre.service import Service
+from acre.service import NotFound, Service
 from acre.store import Store
 
 
@@ -195,7 +195,7 @@ class EndToEnd(unittest.TestCase):
             return e.code, json.load(e)
 
     def test_locked_until_paired(self):
-        for p in ("status", "home", "sessions", "laps", "laps/1/analysis", "stats", "live", "goal", "coach"):
+        for p in ("status", "home", "sessions", "laps", "laps/1/analysis", "stats", "live", "goal", "coach", "combos"):
             self.assertEqual(self.call(p, token=None)[0], 401, p)
             self.assertEqual(self.call(p, token="wrong")[0], 401, p)
         self.assertEqual(self.call("hello", token=None)[1]["app"], "ac-race-engineer")
@@ -291,6 +291,13 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.call("home")[1]["goal"]["corner"], g["corner"])
         self.assertEqual((g["lap_id"], g["corner_index"]), (self.laps()["poor"], 1))
         self.assertEqual(self.call("stats?days=1")[0], 200)
+        c = self.call("combos")[1]["combos"][0]
+        q = f"car={c['car']}&track={c['track']}&layout={c['layout']}"
+        self.assertEqual(self.call(f"stats?{q}")[1]["focus"]["car"], c["car"])
+        self.assertEqual(self.call(f"coach?{q}")[1]["focus"]["car"], c["car"])
+        self.assertEqual(self.call("stats?car=never&track=driven")[1]["focus"]["trend"], [])
+        ids = self.laps()
+        self.assertEqual(self.call(f"laps/{ids['poor']}/analysis?against={ids['good']}")[1]["compared_with"]["lap_id"], ids["good"])
         s = self.call("stats")[1]
         self.assertEqual(s["laps"], 5)
         self.assertEqual(s["km"], round(5 * self.length / 1000))
@@ -447,6 +454,36 @@ class SeveralLaps(unittest.TestCase):
         used = [l["time_ms"] for l in svc._pushed(combo)[1]]
         self.assertIn(round(ms * 1.09), used)
         self.assertNotIn(round(ms * 1.11), used)
+
+    def test_compare_any_two_laps(self):
+        svc = self.service()
+        a, b = self.drive(svc, self.clean, self.habit)[:2]
+        r, back = svc.analyse(a, b), svc.analyse(b, a)
+        self.assertEqual((r["compared_with"]["kind"], r["compared_with"]["lap_id"]), ("lap", b))
+        self.assertAlmostEqual(r["gap_s"], -back["gap_s"], delta=.02)
+        blob = svc.store.lap_blob(a)
+        other = svc.store._w("INSERT INTO laps(car,track,layout,session,started,time_ms,cuts,samples,data)"
+                             " VALUES('other_car','testring','',0,5000,90000,0,1,?)", blob)
+        with self.assertRaises(AnalysisError):
+            svc.analyse(a, other)
+        with self.assertRaises(NotFound):
+            svc.analyse(a, 99999)
+
+    def test_choosing_the_car_and_track(self):
+        svc = self.service()
+        self.drive(svc, self.clean, self.clean, self.clean)
+        combo = ("test_car", "testring", "")
+        blob = svc.store.lap_blob(1)
+        svc.store._w("INSERT INTO laps(car,track,layout,session,started,time_ms,cuts,samples,data)"
+                     " VALUES('other_car','testring','',0,99999999999,90000,0,1,?)", blob)
+        cs = svc.combos()["combos"]
+        self.assertEqual([c["car"] for c in cs], ["other_car", "test_car"])   # latest first
+        self.assertEqual(cs[1]["recorded"], len(svc.store.laps(combo)))
+        self.assertEqual({l["car"] for l in svc.laps(100, combo)["laps"]}, {"test_car"})
+        self.assertEqual(svc.coach()["focus"]["car"], "other_car")
+        self.assertEqual(svc.coach(combo)["focus"]["laps_used"], 3)
+        f = svc.stats(combo)["focus"]
+        self.assertEqual((f["car"], f["best_ms"]), ("test_car", svc.store.quickest(combo)[0]["time_ms"]))
 
     def test_best_corners(self):
         svc = self.service()
