@@ -8,7 +8,7 @@ import threading
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import VERSION
 from .analysis import AnalysisError
@@ -84,6 +84,14 @@ def make_handler(service, store, pairing, log=print):
             self.end_headers()
             self.wfile.write(raw)
 
+        def _photo(self, raw):
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(raw)
+
         def _body(self):
             try:
                 n = int(self.headers.get("Content-Length", 0))
@@ -121,6 +129,8 @@ def make_handler(service, store, pairing, log=print):
                 kind, _, token = self.headers.get("Authorization", "").partition(" ")
                 if kind != "Bearer" or not store.knows(token):
                     return self._send(401, {"error": "Pair this phone with your PC first."})
+                if (method, path[:-1]) == ("GET", ["photos"]):
+                    return self._photo(service.photo(unquote(path[1])))
                 self._send(200, self._route(method, path, q, body))
             except NotFound as e:
                 self._send(404, {"error": str(e)})
@@ -159,6 +169,8 @@ def make_handler(service, store, pairing, log=print):
                     return service.stats(_combo(q), _int(q, "days", 0, 0, 36500))
                 case ("GET", ["coach"]):
                     return service.coach(_combo(q))
+                case ("GET", ["progress"]):
+                    return service.progress(_combo(q))
                 case ("GET", ["live"]):
                     return service.live()
                 case ("POST", ["goal"]):

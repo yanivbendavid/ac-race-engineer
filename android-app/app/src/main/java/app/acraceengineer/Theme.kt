@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.text.DateFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -114,6 +116,12 @@ fun gap(s: Double): String = String.format(Locale.US, "%s%.3f", if (s < -.0005) 
 fun secs(s: Double): String = String.format(Locale.US, "%.3f s", abs(s))
 fun count(n: Int): String = String.format(Locale.US, "%,d", n)
 fun plural(n: Int, one: String, many: String = one + "s") = "${count(n)} ${if (n == 1) one else many}"
+fun day(ms: Long): String {
+    val now = Calendar.getInstance()
+    val then = Calendar.getInstance().apply { timeInMillis = ms }
+    val year = if (now[Calendar.YEAR] == then[Calendar.YEAR]) "" else "y"
+    return SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), "d MMMM$year"), Locale.getDefault()).format(Date(ms))
+}
 fun dayTime(ms: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(ms))
 
 /** Moves after Z are absolute: older Android draws relative ones in the wrong place. */
@@ -128,6 +136,8 @@ object Icon {
     const val laps = "M12 6a7.5 7.5 0 1 0 .01 0ZM12 9.5v4h3M9.5 2.5h5"
     const val stats = "M5 20v-8m7 8V4m7 16V9"
     const val chart = "M3 4v16h18M6 14l4-6 3.5 5L17 6.5l3.5 3.5"
+    const val dial = "M4 17a8.5 8.5 0 1 1 16 0M12 14l4-5"
+    const val falling = "M3 4v16h18M6 8l4 5 4-1 6 5"
     const val more = "M12 4a1.8 1.8 0 1 0 .01 0ZM12 10.2a1.8 1.8 0 1 0 .01 0ZM12 16.4a1.8 1.8 0 1 0 .01 0Z"
 }
 
@@ -164,11 +174,12 @@ fun Rule(color: Color = Color(0xFF272C33)) = Box(Modifier.fillMaxWidth().height(
 
 /** Name and detail on the left, a figure on the right. */
 @Composable
-fun ListRow(title: String, detail: String, figure: String, figureColor: Color = C.text, onClick: (() -> Unit)? = null) = Row(
+fun ListRow(title: String, detail: String, figure: String, figureColor: Color = C.text, lead: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) = Row(
     Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it }
         .heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
+    lead?.invoke()
     Column(Modifier.weight(1f)) {
         T(title, 16, 500, lines = 1)
         T(detail, 14, color = C.dim, lines = 1)

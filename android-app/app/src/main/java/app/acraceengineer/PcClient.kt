@@ -42,10 +42,10 @@ class AddressError(message: String) : IOException(message)
 data class Reply<T>(val value: T, val savedAt: Long? = null)
 
 /** For requests about one car on one track. */
-fun Combo?.query(): String {
+fun Combo?.query(before: String = ""): String {
     if (this == null) return ""
     fun e(s: String) = URLEncoder.encode(s, "UTF-8")
-    return "car=${e(car)}&track=${e(track)}&layout=${e(layout)}"
+    return before + "car=${e(car)}&track=${e(track)}&layout=${e(layout)}"
 }
 
 /** "192.168.1.24", "192.168.1.24:9680" or "gaming-pc.local", or null. */
@@ -71,7 +71,9 @@ class PcClient(private val saved: File) {
         }
     }
 
-    private fun send(pc: Pc, token: String?, path: String, body: JSONObject?): String {
+    private fun send(pc: Pc, token: String?, path: String, body: JSONObject?): String = bytes(pc, token, path, body).decodeToString()
+
+    private fun bytes(pc: Pc, token: String?, path: String, body: JSONObject?): ByteArray {
         val c = open(pc, path)
         try {
             token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
@@ -81,9 +83,9 @@ class PcClient(private val saved: File) {
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
             }
             val code = c.responseCode
-            val text = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes().decodeToString() } ?: ""
-            if (code == 200) return text
-            val why = try { JSONObject(text).getString("error") } catch (_: JSONException) { "Your PC sent an unexpected answer." }
+            val raw = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+            if (code == 200) return raw
+            val why = try { JSONObject(raw.decodeToString()).getString("error") } catch (_: JSONException) { "Your PC sent an unexpected answer." }
             throw PcError(why, code)
         } finally {
             c.disconnect()
@@ -125,11 +127,28 @@ class PcClient(private val saved: File) {
         }
     }
 
+    /** The game's picture of a car, or null. Asked for again after a day, in case the skin changed. */
+    suspend fun photo(pc: Pc, token: String, car: String): ByteArray? = withContext(Dispatchers.IO) {
+        val copy = File(File(saved, "photos"), URLEncoder.encode(car, "UTF-8") + ".jpg")
+        if (System.currentTimeMillis() - copy.lastModified() < 86_400_000) return@withContext copy.readBytes()
+        try {
+            bytes(pc, token, "photos/" + URLEncoder.encode(car, "UTF-8").replace("+", "%20"), null).also {
+                copy.parentFile!!.mkdirs()
+                copy.writeBytes(it)
+            }
+        } catch (e: PcError) {
+            if (e.status != 404) throw e
+            null
+        } catch (e: IOException) {
+            if (copy.exists()) copy.readBytes() else throw e
+        }
+    }
+
     /** Not kept, for figures that change several times a second. */
     suspend fun live(pc: Pc, token: String): Live = withContext(Dispatchers.IO) { parseLive(json(send(pc, token, "live", null))) }
 
     private fun trim() {
-        saved.listFiles()?.sortedByDescending { it.lastModified() }?.drop(60)?.forEach { it.delete() }
+        saved.listFiles { f -> f.isFile }?.sortedByDescending { it.lastModified() }?.drop(60)?.forEach { it.delete() }
     }
 
     fun forget() {

@@ -56,10 +56,13 @@ class AppTest {
         }
     }
 
+    /** Waits until the picture, or the lack of one, is known. */
+    private fun photo(car: String) = ui.waitUntil(20000) { car in ui.activity.app.photos }
+
     private fun staysOn(v: android.view.View = ui.activity.window.decorView): Boolean =
         v.keepScreenOn || v is android.view.ViewGroup && (0 until v.childCount).any { staysOn(v.getChildAt(it)) }
 
-    private fun pair() {
+    private fun pair(server: String? = this.server) {
         tap("Enter PC address instead")
         ui.onNodeWithContentDescription("PC address").performTextInput(server!!)
         tap("Next")
@@ -74,12 +77,17 @@ class AppTest {
         shot("1-connect")
         pair()
         wait("Your habits at")
+        wait("Fuel a lap")
+        photo("test_car")
         shot("2-home")
         ui.onNodeWithText("Your best corners added up").performScrollTo()
         shot("2-home-habits")
         tap("Review best lap")
         wait("Ideal time estimated")
         shot("3-map")
+        ui.onNodeWithText("The car on this lap").assertExists()
+        ui.onNodeWithText("Fuel used").performScrollTo()
+        shot("3-map-car")
         val worst = ui.activity.app.let { a -> runBlocking { a.analysis((a.stack.last() as Screen.LapMap).lapId, null, false) }.value }
         val corner = worst.corners[worst.ranked[0]]
         ui.onAllNodes(hasText(corner.fix) and hasClickAction()).onFirst().performScrollTo().performClick()
@@ -132,30 +140,72 @@ class AppTest {
         wait("Next goal")
         assertEquals(false, staysOn())
 
+        ui.onNode(hasText("Corner progress") and hasClickAction()).performScrollTo().performClick()
+        wait("Most improved")
+        shot("12-progress")
+        ui.onAllNodes(hasText("No real change") and hasClickAction()).onFirst().performScrollTo().performClick()
+        shot("12-progress-other")
+        tap("See this corner on your newest lap")
+        wait("Speed, km/h")
+        ui.activityRule.scenario.onActivity { it.app.back(); it.app.back() }
+
         tap("Laps")
-        wait("Recorded laps")
-        wait("GT")
+        wait("All within")
+        wait("Ferrari 488 GT3")
+        wait("doesn't count")
         shot("7-laps")
         tap("Stats")
         wait("Most driven cars")
         shot("5-stats")
         ui.onNode(hasText("Ferrari 488 GT3") and hasText("Monza") and hasClickAction()).performClick()
         wait("Latest session")
+        photo("porsche")
         shot("11-pick-combo")
         ui.onNode(hasText("Porsche", substring = true) and hasClickAction()).performClick()
         wait("Porsche")
         shot("11-stats-other")
+        tap("Laps")
+        wait("Porsche 911 GT3 Cup")
+        shot("11-laps-other")
         tap("Home")
         wait("Porsche")
         ui.onNodeWithText("Your habits at Monza").performScrollTo()
         shot("11-home-other")
         tap("PC")
-        wait("Tracks with an ideal line")
+        wait("Helper version")
         shot("8-pc")
         tap("Disconnect this PC")
         tap("Disconnect")
         wait("Connect your gaming PC")
         assertNull(ui.activity.app.pc)
+    }
+
+    /** With -Dacre.old=127.0.0.1:port, where the demo server of helper 0.4.0 runs. */
+    @Test fun olderHelperStillWorks() {
+        val old = System.getProperty("acre.old")
+        assumeTrue("start the older demo server first", old != null)
+        pair(old)
+        wait("Update the helper on your PC")
+        photo("test_car")
+        shot("13-old-home")
+        ui.onNode(hasText("Corner progress") and hasClickAction()).performScrollTo().performClick()
+        wait("version $HELPER or newer")
+        ui.onNodeWithContentDescription("Back").performClick()
+        wait("Live screen")
+        ui.onNode(hasText("Live screen") and hasClickAction()).performScrollTo().performClick()
+        wait("Seconds to your best lap")
+        ui.onNodeWithContentDescription("Back").performClick()
+        wait("Review best lap")
+        tap("Review best lap")
+        wait("Ideal time estimated")
+        ui.onNodeWithContentDescription("Back").performClick()
+        tap("Laps")
+        wait("All within")
+        shot("13-old-laps")
+        tap("PC")
+        wait("It is version 0.4.0")
+        shot("13-old-pc")
+        ui.activityRule.scenario.onActivity { it.app.disconnect() }
     }
 
     @Test fun wrongCodeIsExplained() {

@@ -128,6 +128,41 @@ class Content:
         return sum(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** .5
                    for a, b in zip(pts, pts[1:] + pts[:1]))
 
+    def car_photo(self, car, skin=""):
+        """The game's own picture of the car: the given skin's, else the first skin that has one."""
+        if not self.game or not safe_id(car):
+            return None
+        skins = self.game / "content" / "cars" / car / "skins"
+        try:
+            names = sorted(d.name for d in skins.iterdir())
+        except OSError:
+            return None
+        for n in ([skin] if skin in names else []) + names:
+            p = skins / n / "preview.jpg"
+            try:
+                if p.stat().st_size <= 8_000_000 and (b := p.read_bytes()).startswith(b"\xff\xd8\xff"):
+                    return b
+            except OSError:
+                continue
+        return None
+
+    @lru_cache(maxsize=512)
+    def outline(self, track, layout):
+        """The track's shape as flat [x, y, x, y, ...] from 0 to 100, or None."""
+        p = self.ai_path(track, layout)
+        try:
+            with open(p, "rb") as f:
+                ver, n, _, _ = struct.unpack("<4i", f.read(16))
+                raw = f.read(n * 20) if ver == 7 and 20 <= n < 10 ** 6 else b""
+        except (OSError, TypeError, struct.error):
+            return None
+        if not raw or len(raw) < n * 20:
+            return None
+        pts = [struct.unpack_from("<f4xf", raw, 20 * (i * n // 90)) for i in range(90)]
+        lo = [min(c) for c in zip(*pts)]
+        size = max(max(c) - a for c, a in zip(zip(*pts), lo))
+        return [round((v - a) / size * 100, 1) for q in pts for v, a in zip(q, lo)] if 0 < size < 1e6 else None
+
     def ai_path(self, track, layout):
         d = self._track_dir(track, layout)
         return d / "ai" / "fast_lane.ai" if d else None

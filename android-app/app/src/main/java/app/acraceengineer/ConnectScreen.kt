@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -220,26 +221,44 @@ fun PcScreen(app: AppModel) {
     var asking by remember { mutableStateOf(false) }
     val s = status.reply?.value
     val offline = status.error != null || status.reply?.savedAt != null
-    Garage {
-        T(pc.name, 26, 600, lines = 1)
-        T(
-            if (offline) "Not reachable at ${pc.address}" else if (s == null) "Checking ${pc.address}…" else "Connected at ${pc.address}",
-            15, color = if (offline) C.loss else C.soft, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
-        )
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(horizontal = 20.dp)) {
+        Box(Modifier.heightIn(min = 64.dp), Alignment.CenterStart) { T("PC", 26, 600) }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(C.surface).padding(16.dp),
+            Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+        ) {
+            Glyph(Icon.pc, size = 32.dp, stroke = 1.8f)
+            Column(Modifier.weight(1f)) {
+                T(pc.name, 17, 600, lines = 1)
+                T(
+                    if (offline) "Not reachable at ${pc.address}" else if (s == null) "Checking ${pc.address}…" else "Connected at ${pc.address}",
+                    14, color = if (offline) C.loss else C.soft,
+                )
+            }
+            if (s != null && !offline) Glyph(Icon.check, C.throttle, stroke = 2.5f)
+        }
         if (s != null) {
-            Fact("Content Manager sessions", if (s.managerFound) count(s.sessions) else "Not found")
-            Rule(C.rule)
-            Fact("Tracks with an ideal line", if (s.gameFound) count(s.tracksWithLine) else "Game not found")
-            Rule(C.rule)
+            if (older(s.version, HELPER)) Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(6.dp)).background(C.raised).padding(16.dp)) {
+                T("Update the helper on your PC", 17, 600)
+                T("It is version ${s.version}. Version $HELPER adds car photos, fuel, tyres and corner progress. Quit it, then unzip the new one over its folder.", 14, color = C.soft)
+            }
+            Spacer(Modifier.height(12.dp))
+            Fact("Game", if (offline) "PC not reachable" else if (s.driving) "Driving now" else "Starts when you drive")
+            Rule()
             Fact("Recorded laps", count(s.recordedLaps))
-            Rule(C.rule)
-            Fact("Live game telemetry", if (offline) "PC not reachable" else if (s.driving) "Driving now" else "Starts when you drive")
+            Rule()
+            Fact("Content Manager sessions", if (s.managerFound) count(s.sessions) else "Not found")
+            Rule()
+            Fact("Tracks with an ideal line", if (s.gameFound) count(s.tracksWithLine) else "Game not found")
+            Rule()
+            Fact("Helper version", s.version)
             if (!s.managerFound || !s.gameFound)
                 T("README.txt in the helper's folder shows how to set the missing folder.", 14, color = C.soft, modifier = Modifier.padding(top = 8.dp))
         }
-        Spacer(Modifier.weight(1f).heightIn(min = 24.dp))
+        Spacer(Modifier.height(24.dp))
         RedButton(if (status.busy) "Checking…" else "Check again", enabled = !status.busy, onClick = status.retry)
         QuietButton("Disconnect this PC", Modifier.fillMaxWidth()) { asking = true }
+        Spacer(Modifier.height(16.dp))
     }
     if (asking) AlertDialog(
         { asking = false },
@@ -253,7 +272,7 @@ fun PcScreen(app: AppModel) {
 
 @Composable
 private fun Fact(name: String, value: String) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     T(name, 15, modifier = Modifier.weight(1f))
     if (value.first().isDigit()) N(value, 18) else T(value, 15, color = C.soft)

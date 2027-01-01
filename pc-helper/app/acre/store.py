@@ -1,5 +1,6 @@
 """Recorded laps, goals and paired phones, in one SQLite file."""
 import hashlib
+import json
 import secrets
 import sqlite3
 import threading
@@ -16,7 +17,7 @@ CREATE TABLE IF NOT EXISTS goals(id INTEGER PRIMARY KEY, created REAL, car TEXT,
   layout TEXT, corner TEXT, fix TEXT, loss_s REAL);
 CREATE TABLE IF NOT EXISTS phones(hash TEXT PRIMARY KEY, name TEXT, created REAL);
 """
-META = "id, car, track, layout, session, started, time_ms, cuts, samples"
+META = "id, car, track, layout, session, started, time_ms, cuts, samples, state"
 
 
 class Store:
@@ -31,6 +32,9 @@ class Store:
                 if col not in have:
                     self.db.execute(f"ALTER TABLE goals ADD COLUMN {col} INTEGER")
 
+            if not any(r["name"] == "state" for r in self.db.execute("PRAGMA table_info(laps)")):
+                self.db.execute("ALTER TABLE laps ADD COLUMN state TEXT")   # added in 0.5.0
+
     def _q(self, sql, *a):
         with self.lock:
             return [dict(r) for r in self.db.execute(sql, a)]
@@ -40,9 +44,9 @@ class Store:
             return self.db.execute(sql, a).lastrowid
 
     def add_lap(self, lap):
-        return self._w("INSERT INTO laps(car,track,layout,session,started,time_ms,cuts,samples,data)"
-                       " VALUES(?,?,?,?,?,?,?,?,?)", lap.car, lap.track, lap.layout, lap.session,
-                       lap.started, lap.time_ms, lap.cuts, len(lap), pack(lap.data))
+        return self._w("INSERT INTO laps(car,track,layout,session,started,time_ms,cuts,samples,data,state)"
+                       " VALUES(?,?,?,?,?,?,?,?,?,?)", lap.car, lap.track, lap.layout, lap.session,
+                       lap.started, lap.time_ms, lap.cuts, len(lap), pack(lap.data), json.dumps(lap.state()))
 
     def laps(self, combo=None, limit=500):
         if combo:

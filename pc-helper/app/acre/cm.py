@@ -60,6 +60,7 @@ def parse(path):
     if not parts:
         return None
     return {"id": path.stem, "date": _when(path), "car": players[me].get("car") or "",
+            "skin": str(players[me].get("skin") or ""),
             "track": track, "layout": layout, "parts": parts}
 
 

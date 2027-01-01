@@ -24,6 +24,7 @@ ap.add_argument("--port", type=int, default=server.PORT)
 ap.add_argument("--line")
 ap.add_argument("--name", default="Test Ring")
 ap.add_argument("--car", default="Test Car GT")
+ap.add_argument("--photo", help="a jpg to show as the picture of the first car")
 ap.add_argument("--corners", default="", help="corner names in order, separated by commas")
 a = ap.parse_args()
 
@@ -39,6 +40,10 @@ root = Path(tempfile.mkdtemp(prefix="acre-demo-"))
 G.write_game(root, pts)
 (root / "content/tracks/testring/ui/ui_track.json").write_text('{"name": "%s"}' % a.name)
 (root / "content/cars/test_car/ui/ui_car.json").write_text('{"name": "%s"}' % a.car)
+if a.photo:
+    skin = root / "content/cars/test_car/skins/red"
+    skin.mkdir(parents=True)
+    skin.joinpath("preview.jpg").write_bytes(Path(a.photo).read_bytes())
 line = Line(pts)
 cs = [(x * line.ds, y * line.ds) for x, y, _ in find_corners(line, 0)]
 names = [n for n in a.corners.split(",") if n]
@@ -50,6 +55,21 @@ if names:
 slip = [(cs[1][0], cs[1][1], "apex", .95), (cs[-2][0] - 200, cs[-2][0] + 10, "brake", .75),
         (cs[-1][0] - 200, cs[-1][0] + 10, "brake", .8), (cs[0][0], cs[0][1], "apex", .92)]
 store = Store(root / "laps.db")
+
+
+def car(f, lap):
+    """Fuel and tyres, which the driver model leaves out."""
+    heat = 78 + 8 * (1 - math.exp(-lap)) + 3 * f["brake"]
+    return f | {"fuel": 62 - 2.9 * (lap + f["normalizedCarPosition"]), "air": 24, "road": 33,
+                "tyre_c": (heat, heat - 3, heat + 4, heat + 2), "tyre_psi": (26.8, 26.5, 27.4, 27.1)}
+
+
+# Older laps with more mistakes, a few days apart.
+for i in range(8):
+    old = Recorder(store.add_lap, clock=lambda: time.time() - (30 - 3 * (i // 2)) * 86400)
+    drv = G.Driver(pts, [(x, y, kind, f - .012 * (8 - i)) for x, y, kind, f in slip])
+    for f in [*drv.frames(i, 0, seed=i), *list(drv.frames(i + 1, round(drv.lap_s * 1000)))[:3]]:
+        old.feed(G.frame(car(f, i)))
 rec = Recorder(store.add_lap)
 last, times = 0, []
 for i, bad in enumerate((slip, slip[:3], slip[:2], slip, slip[:1])):
@@ -57,7 +77,7 @@ for i, bad in enumerate((slip, slip[:3], slip[:2], slip, slip[:1])):
                     for w in [1.6 * math.sin(2 * math.pi * 11 * k / line.n + i) * math.sin(2 * math.pi * 3 * k / line.n)]], bad)
     for f in drv.frames(i, last, seed=i):
         f["tyres_out"] = 4 if i == 1 and 40000 < f["iCurrentTime"] < 41000 else 0
-        rec.feed(G.frame(f))
+        rec.feed(G.frame(car(f, i)))
     last = round(drv.lap_s * 1000)
     times.append(last)
 # A second car, with the same laps a little slower.
@@ -65,8 +85,8 @@ d = root / "content/cars/porsche/ui"
 d.mkdir(parents=True)
 d.joinpath("ui_car.json").write_text('{"name": "Porsche 911 GT3 Cup"}')
 for l in list(reversed(store.laps())):
-    store._w("INSERT INTO laps(car,track,layout,session,started,time_ms,cuts,samples,data) VALUES('porsche',?,?,?,?,?,?,?,?)",
-             l["track"], l["layout"], l["session"], l["started"] - 4e5, l["time_ms"] + 700, l["cuts"], l["samples"], store.lap_blob(l["id"]))
+    store._w("INSERT INTO laps(car,track,layout,session,started,time_ms,cuts,samples,data,state) VALUES('porsche',?,?,?,?,?,?,?,?,?)",
+             l["track"], l["layout"], l["session"], l["started"] - 4e5, l["time_ms"] + 700, l["cuts"], l["samples"], store.lap_blob(l["id"]), l["state"])
 now = datetime.now().replace(minute=15, second=0)
 for i in range(9, 0, -1):
     G.cm_session(root / "Sessions" / ((now - timedelta(days=3 * i)).strftime("%y%m%d-%H%M%S") + ".json"),
@@ -88,7 +108,7 @@ def keep_driving():
         t0 = time.time()
         for f in drv.frames(n, times[0]):
             time.sleep(max(0, t0 + f["iCurrentTime"] / 1000 - time.time()))
-            live.feed(G.frame(f))
+            live.feed(G.frame(car(f, n % 18)))
         n += 1
 
 

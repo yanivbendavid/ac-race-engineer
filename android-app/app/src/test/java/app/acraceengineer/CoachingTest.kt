@@ -23,6 +23,6 @@ class CoachingTest {
         assertEquals(.21, some.goalGainS!!, 1e-9)
         assertEquals(null, some.note)
         assertFalse(parseLive(JSONObject("""{"driving":false}""")).driving)
-        assertEquals(listOf("+0.3", "−0.3", "0.0"), listOf(.3, -.3, -.04).map(::shortGap))
+        assertEquals(listOf("+0.30", "−0.30", "0.00"), listOf(.3, -.3, -.004).map(::shortGap))
     }
 }

@@ -25,7 +25,9 @@ class Physics(C.LittleEndianStructure):
         ("tyreCoreTemperature", F * 4), ("camberRAD", F * 4),
         ("suspensionTravel", F * 4), ("drs", F), ("tc", F), ("heading", F),
         ("pitch", F), ("roll", F), ("cgHeight", F), ("carDamage", F * 5),
-        ("numberOfTyresOut", I),
+        ("numberOfTyresOut", I), ("pitLimiterOn", I), ("abs", F), ("kersCharge", F),
+        ("kersInput", F), ("autoShifterOn", I), ("rideHeight", F * 2), ("turboBoost", F),
+        ("ballast", F), ("airDensity", F), ("airTemp", F), ("roadTemp", F),
     ]
 
 
@@ -54,7 +56,7 @@ class Static(C.LittleEndianStructure):
         ("playerName", W * 33), ("playerSurname", W * 33), ("playerNick", W * 33),
         ("sectorCount", I), ("maxTorque", F), ("maxPower", F), ("maxRpm", I),
         ("maxFuel", F), ("suspensionMaxTravel", F * 4), ("tyreRadius", F * 4),
-        ("maxTurboBoost", F), ("airTemp", F), ("roadTemp", F),
+        ("maxTurboBoost", F), ("oldAirTemp", F), ("oldRoadTemp", F),  # moved to Physics in 1.6
         ("penaltiesEnabled", I), ("aidFuelRate", F), ("aidTireRate", F),
         ("aidMechanicalDamage", F), ("aidAllowTyreBlankets", I),
         ("aidStability", F), ("aidAutoClutch", I), ("aidAutoBlip", I),
@@ -102,6 +104,11 @@ class Frame:
     tyres_out: int
     in_pit: bool
     sector: int = 0
+    fuel: float = 0.0          # litres
+    tyre_c: tuple = ()         # front left, front right, rear left, rear right
+    tyre_psi: tuple = ()
+    air_c: float = 0.0
+    road_c: float = 0.0
 
 
 def to_frame(p, g, s):
@@ -112,7 +119,9 @@ def to_frame(p, g, s):
         x=g.carCoordinates[0], z=g.carCoordinates[2], speed=p.speedKmh / 3.6,
         gas=p.gas, brake=p.brake, steer=p.steerAngle, gear=p.gear - 1,
         lat_g=p.accG[0], lon_g=p.accG[2], tyres_out=p.numberOfTyresOut,
-        in_pit=bool(g.isInPit or g.isInPitLane), sector=g.currentSectorIndex)
+        in_pit=bool(g.isInPit or g.isInPitLane), sector=g.currentSectorIndex,
+        fuel=p.fuel, tyre_c=tuple(p.tyreCoreTemperature), tyre_psi=tuple(p.wheelsPressure),
+        air_c=p.airTemp, road_c=p.roadTemp)
 
 
 class _Block:

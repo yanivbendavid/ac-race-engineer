@@ -22,7 +22,7 @@ def build(service, private=()):
     rows = {l["id"]: l for l in store.laps(combo, LAPS) + store.quickest(combo)}
     out = {"version": VERSION, "system": platform.system(), "release": platform.release(),
            "car": combo[0], "track": combo[1], "layout": combo[2], "columns": COLUMNS,
-           "laps": [{k: l[k] for k in ("id", "session", "time_ms", "cuts", "samples")}
+           "laps": [{k: l[k] for k in ("id", "session", "time_ms", "cuts", "samples", "state")}
                     | {"data": base64.b64encode(store.lap_blob(l["id"])).decode()} for l in rows.values()]}
     try:
         ai = service.content.ai_line(*combo[1:])

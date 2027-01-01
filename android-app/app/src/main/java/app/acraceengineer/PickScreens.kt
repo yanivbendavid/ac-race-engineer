@@ -1,13 +1,18 @@
 package app.acraceengineer
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 
 /** Another lap in the same car on the same track, to compare with the one on the map. */
 @Composable
@@ -47,7 +52,7 @@ fun PickComboScreen(app: AppModel) {
     }
     fun choose(c: Combo?) { app.focus = c; app.back() }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        Header("Choose car and track", "For your habits and stats", app::back)
+        Header("Choose car and track", "For your laps, habits, progress and stats", app::back)
         SavedNote(l)
         Loaded(l) { all ->
             LazyColumn {
@@ -57,6 +62,7 @@ fun PickComboScreen(app: AppModel) {
                     ListRow(
                         d.combo.trackName, "${d.combo.carName}, ${plural(d.laps, "lap")}" + if (d.recorded == 0) ", no driving line" else "",
                         d.bestMs?.let(::lapTime) ?: "–", if (on) C.throttle else C.text,
+                        lead = { CarPhoto(app, d.combo, Modifier.size(84.dp, 50.dp).clip(RoundedCornerShape(4.dp)).background(C.surface)) },
                     ) { choose(d.combo) }
                 }
             }

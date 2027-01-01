@@ -24,7 +24,11 @@ Windows Firewall, or type the address the helper shows.
 - Shows habits and stats for any car and track you've driven.
 - Shows how a goal corner changed on the laps since you set it.
 - Adds up your best corners into one lap time.
-- Shows the gap to your best lap while you drive.
+- Shows how your time in each corner changed from your oldest clean laps to your newest.
+- While you drive: a bar and a large figure for the gap to your best lap, the lap time
+  you're on course for, tyre temperatures and pressures, and how many laps your fuel lasts.
+- Keeps fuel used, tyres, and air and road temperature with each lap.
+- Shows the game's own photo of your car and the shape of each track.
 
 To check the coaching against real laps, run `make-report.bat` on the PC. It
 saves recent laps in one file, without names, pairings or folder names.
@@ -46,6 +50,7 @@ App (JDK 17 or newer, Android SDK 36):
     cd android-app
     ./gradlew test                                           # quick tests
     ./gradlew test -Dacre.server=127.0.0.1:9680              # whole app against the demo server
+    ./gradlew test -Dacre.old=127.0.0.1:9690                 # against helper 0.4.0's demo server
     ./gradlew assembleRelease
 
 Release builds are signed when `android-app/keystore.properties` exists, with

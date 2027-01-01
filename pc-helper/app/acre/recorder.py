@@ -19,6 +19,9 @@ class Lap:
     started: float
     time_ms: int = 0
     cuts: int = 0
+    first: object = None   # frames
+    last: object = None
+    sums: list = field(default_factory=lambda: [0.0] * 8)
     data: dict = field(default_factory=lambda: {c: array.array("f") for c in COLUMNS})
 
     def __len__(self):
@@ -28,6 +31,18 @@ class Lap:
         for c, v in zip(COLUMNS, (f.t_ms / 1000, f.x, f.z, f.pos, f.speed, f.gas, f.brake,
                                   f.steer, f.gear, f.lat_g, f.lon_g, f.sector)):
             self.data[c].append(v)
+        self.first, self.last = self.first or f, f
+        for i, v in enumerate((*f.tyre_c, *f.tyre_psi)):
+            self.sums[i] += v
+
+    def state(self):
+        """The car over the lap. None stands for what the game doesn't publish."""
+        n, a, b = max(1, len(self)), self.first, self.last
+        mean = [round(s / n, 1) for s in self.sums]
+        used = a.fuel - b.fuel if a else 0
+        return {"fuel_used": round(used, 2) if used > .01 else None,
+                "tyre_c": mean[:4] if any(mean[:4]) else None, "tyre_psi": mean[4:] if any(mean[4:]) else None,
+                "air_c": round(b.air_c) if b and b.road_c else None, "road_c": round(b.road_c) if b and b.road_c else None}
 
 
 def pack(data):

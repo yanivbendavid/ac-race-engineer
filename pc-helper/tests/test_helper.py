@@ -23,7 +23,12 @@ class Layout(unittest.TestCase):
         # Worked out by hand from Content Manager's structs.
         off = lambda s, f: getattr(s, f).offset
         self.assertEqual(off(shm.Physics, "accG"), 44)
+        self.assertEqual(off(shm.Physics, "fuel"), 12)
+        self.assertEqual(off(shm.Physics, "wheelsPressure"), 88)
+        self.assertEqual(off(shm.Physics, "tyreCoreTemperature"), 152)
         self.assertEqual(off(shm.Physics, "numberOfTyresOut"), 244)
+        self.assertEqual(off(shm.Physics, "airTemp"), 288)
+        self.assertEqual(off(shm.Physics, "roadTemp"), 292)
         self.assertEqual(off(shm.Graphics, "completedLaps"), 132)
         self.assertEqual(off(shm.Graphics, "tyreCompound"), 176)
         self.assertEqual(off(shm.Graphics, "normalizedCarPosition"), 248)
@@ -195,7 +200,7 @@ class EndToEnd(unittest.TestCase):
             return e.code, json.load(e)
 
     def test_locked_until_paired(self):
-        for p in ("status", "home", "sessions", "laps", "laps/1/analysis", "stats", "live", "goal", "coach", "combos"):
+        for p in ("status", "home", "sessions", "laps", "laps/1/analysis", "stats", "live", "goal", "coach", "combos", "progress", "photos/test_car"):
             self.assertEqual(self.call(p, token=None)[0], 401, p)
             self.assertEqual(self.call(p, token="wrong")[0], 401, p)
         self.assertEqual(self.call("hello", token=None)[1]["app"], "ac-race-engineer")
@@ -341,6 +346,41 @@ class EndToEnd(unittest.TestCase):
         self.assertGreater(svc.live()["gap_s"], .5)
         self.assertEqual(svc.live()["best_ms"], self.good_ms)
 
+    def test_photos(self):
+        skins = Path(self.tmp.name) / "content/cars/test_car/skins"
+        jpg = lambda c: b"\xff\xd8\xff" + c * 50
+        for name, raw in (("00_blue", jpg(b"b")), ("01_red", jpg(b"r")), ("02_fake", b"<script>")):
+            (skins / name).mkdir(parents=True)
+            (skins / name / "preview.jpg").write_bytes(raw)
+        c = content.Content(Path(self.tmp.name))
+        self.assertEqual(c.car_photo("test_car"), jpg(b"b"))
+        self.assertEqual(c.car_photo("test_car", "01_red"), jpg(b"r"))
+        for skin in ("02_fake", "../../x", "gone"):
+            self.assertEqual(c.car_photo("test_car", skin), jpg(b"b"), skin)
+        (Path(self.tmp.name) / "content/secret/skins/a").mkdir(parents=True)
+        (Path(self.tmp.name) / "content/secret/skins/a/preview.jpg").write_bytes(jpg(b"s"))
+        r = urllib.request.Request(f"http://127.0.0.1:{self.srv.server_port}/api/photos/test_car", headers={"Authorization": "Bearer " + self.token})
+        with urllib.request.urlopen(r) as x:
+            self.assertEqual((x.headers["Content-Type"], x.read()), ("image/jpeg", jpg(b"b")))
+        for bad in ("..%2fsecret", "%2e%2e", "other", "..%5csecret"):
+            self.assertEqual(self.call("photos/" + bad)[0], 404, bad)
+
+    def test_outline(self):
+        o = self.call("home")[1]["last"]["outline"]
+        self.assertEqual(len(o), 180)
+        self.assertEqual((min(o), max(o)), (0, 100))
+        self.assertIsNone(content.Content(Path(self.tmp.name)).outline("nowhere", ""))
+        self.assertIsNone(content.Content(None).outline("testring", ""))
+        bad = Path(self.tmp.name) / "content/tracks/cut/ai/fast_lane.ai"
+        bad.parent.mkdir(parents=True)
+        bad.write_bytes(b"\x07\0\0\0\xff\0\0\0")
+        self.assertIsNone(content.Content(Path(self.tmp.name)).outline("cut", ""))
+
+    def test_home_figures(self):
+        last = self.call("home")[1]["last"]
+        self.assertEqual((last["clean_laps"], last["typical_ms"]), (4, round((self.good_ms + self.poor_ms) / 2)))
+        self.assertIsNone(last["fuel_per_lap"])   # this game published no fuel
+
     def test_bad_requests(self):
         for p, want in (("laps/999/analysis", 404), ("laps/abc/analysis", 404), ("laps/1/analysis?against=x", 400),
                         ("sessions/..%2f..", 404), ("nothing", 404)):
@@ -484,6 +524,69 @@ class SeveralLaps(unittest.TestCase):
         self.assertEqual(svc.coach(combo)["focus"]["laps_used"], 3)
         f = svc.stats(combo)["focus"]
         self.assertEqual((f["car"], f["best_ms"]), ("test_car", svc.store.quickest(combo)[0]["time_ms"]))
+
+    def test_progress(self):
+        svc = self.service()
+        self.assertIsNone(svc.progress()["focus"])
+        self.drive(svc, *[self.habit] * 5)
+        f = svc.progress()["focus"]
+        self.assertEqual((f["laps"], f["corners"]), (5, []))
+        self.assertIn("6 clean laps", f["note"])
+        new = self.drive(svc, *[self.clean] * 5)
+        f = svc.progress()["focus"]
+        self.assertEqual((f["laps"], f["compared"], f["note"]), (10, 5, None))
+        self.assertEqual((f["from"], f["to"]), (1000, 1900))
+        c = f["corners"][0]
+        self.assertEqual((c["corner_index"], c["trend"], c["lap_id"]), (5, "quicker", new[-1]))
+        self.assertAlmostEqual(c["change_s"], self.clean.lap_s - self.habit.lap_s, delta=.03)
+        self.assertEqual(len(c["times_s"]), 10)
+        self.assertEqual({x["trend"] for x in f["corners"][1:]}, {"same"})
+        self.assertIs(svc.progress()["focus"]["corners"], f["corners"])   # kept until a lap is added
+
+    def test_progress_over_many_laps(self):
+        svc = self.service()
+        ids = self.drive(svc, self.habit, self.clean)
+        row, blob = svc.store.lap(ids[0]), [svc.store.lap_blob(i) for i in ids]
+        for i in range(60):
+            svc.store._w("INSERT INTO laps(car,track,layout,session,started,time_ms,cuts,samples,data) VALUES(?,?,?,?,?,?,0,?,?)",
+                         row["car"], row["track"], row["layout"], 0, 2000 + i, row["time_ms"], row["samples"], blob[i > 30])
+        f = svc.progress()["focus"]
+        self.assertEqual((f["laps"], len(f["corners"][0]["times_s"])), (62, 30))
+        self.assertEqual((f["from"], f["to"]), (1000, 2059))
+        self.assertEqual(f["corners"][0]["trend"], "quicker")
+
+    def test_fuel_and_tyres(self):
+        svc = self.service()
+        self.drive(svc, self.clean)   # as recorded before 0.5.0
+        svc.store._w("UPDATE laps SET state=NULL")
+        burn = lambda f: {**f, "fuel": 40 - 2.5 * f["normalizedCarPosition"], "tyre_c": (80, 81, 82, 83),
+                          "tyre_psi": (26, 26.5, 27, 27.5), "air": 22, "road": 31}
+        new = self.drive(svc, self.clean, edit=burn)[0]
+        rows = {l["id"]: l["state"] for l in svc.laps()["laps"]}
+        self.assertEqual(rows.pop(new), {"fuel_used": 2.5, "tyre_c": [80, 81, 82, 83], "tyre_psi": [26, 26.5, 27, 27.5],
+                                         "air_c": 22, "road_c": 31})
+        self.assertEqual(list(rows.values()), [None])
+        svc.recorder = Recorder(lambda lap: None)
+        svc.recorder.feed(G.frame(burn(list(self.clean.frames(0, 0))[0])))
+        live = svc.live()
+        self.assertEqual((live["fuel_laps"], live["tyre_c"]), (16, [80, 81, 82, 83]))
+        quiet = self.drive(svc, self.clean)[0]
+        self.assertEqual(set(svc._lap(svc.store.lap(quiet))["state"].values()), {None})
+
+    def test_laps_file_from_before_0_5(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "laps.db"
+            db = sqlite3.connect(p)
+            db.execute("CREATE TABLE laps(id INTEGER PRIMARY KEY, car TEXT NOT NULL, track TEXT NOT NULL, layout TEXT NOT NULL,"
+                       " session INTEGER, started REAL, time_ms INTEGER NOT NULL, cuts INTEGER NOT NULL, samples INTEGER, data BLOB NOT NULL)")
+            db.execute("INSERT INTO laps VALUES(1,'a','b','',0,1,90000,0,1,x'00')")
+            db.commit()
+            db.close()
+            for _ in range(2):
+                s = Store(p)
+                self.assertEqual((s.lap(1)["time_ms"], s.lap(1)["state"]), (90000, None))
+                s.db.close()
 
     def test_best_corners(self):
         svc = self.service()

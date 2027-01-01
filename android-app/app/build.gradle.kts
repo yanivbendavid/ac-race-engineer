@@ -20,8 +20,8 @@ android {
         applicationId = "app.acraceengineer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
     }
     signingConfigs {
         if (signing.isNotEmpty()) create("release") {
@@ -49,7 +49,7 @@ android {
             all {
                 it.maxHeapSize = "3g"
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
-                for (k in listOf("acre.server", "acre.shots")) System.getProperty(k)?.let { v -> it.systemProperty(k, v) }
+                for (k in listOf("acre.server", "acre.old", "acre.shots")) System.getProperty(k)?.let { v -> it.systemProperty(k, v) }
                 it.testLogging { events("passed", "failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
             }
         }

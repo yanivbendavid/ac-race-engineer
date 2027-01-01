@@ -18,11 +18,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
@@ -31,6 +32,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 
 @Composable
 fun HomeScreen(app: AppModel) {
@@ -39,11 +41,15 @@ fun HomeScreen(app: AppModel) {
     val scroll = rememberScrollState()
     Loaded(l) { h ->
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-            Box(Modifier.fillMaxWidth().height(368.dp).clipToBounds(), Alignment.BottomStart) {
-                Image(painterResource(R.drawable.garage), null, Modifier.fillMaxSize(), Alignment.Center, ContentScale.Crop)
-                Box(Modifier.fillMaxWidth().height(180.dp).background(Brush.verticalGradient(listOf(Color.Transparent, C.bg))))
+            Box(Modifier.fillMaxWidth().height(if (h.last == null) 120.dp else 316.dp).background(C.surface).clipToBounds()) {
+                // The game's photos are wide, so they sit at the top and fade out under the lap time.
+                h.last?.let { CarPhoto(app, it.combo, Modifier.fillMaxWidth().height(272.dp), top = 48.dp, bottom = 56.dp) {
+                    Image(painterResource(R.drawable.garage), null, Modifier.fillMaxSize(), Alignment.Center, ContentScale.Crop)
+                } }
+                Box(Modifier.fillMaxWidth().height(80.dp).background(Brush.verticalGradient(listOf(C.bg.copy(alpha = .7f), Color.Transparent))))
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(190.dp).background(Brush.verticalGradient(0f to Color.Transparent, .62f to C.bg, 1f to C.bg)))
                 h.last?.let { s ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.Bottom) {
+                    Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.spacedBy(12.dp), Alignment.Bottom) {
                         Column(Modifier.weight(1f)) {
                             T(s.combo.trackName, 28, 600, lines = 2)
                             T("${s.combo.carName}, ${plural(s.laps, "lap")}", 14, color = Color(0xFFD5DAE0), lines = 1)
@@ -67,18 +73,23 @@ fun HomeScreen(app: AppModel) {
             if (last == null) {
                 Message("No sessions yet", "Finish a session in Content Manager and it appears here.")
             } else {
+                Figures(h)
                 val id = h.reviewLapId
                 if (id != null) RedButton("Review best lap", Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { app.open(Screen.LapMap(id)) }
                 else Message("No driving line for this track yet", "Run the helper while you drive a full lap here to see your line.")
             }
             val c = coaching.reply?.value
             h.goal?.let { GoalRow(app, it, c) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+                Tile(Icon.dial, "Live screen", "While you drive", Modifier.weight(1f)) { app.open(Screen.Live) }
+                Tile(Icon.falling, "Corner progress", "Lap after lap", Modifier.weight(1f)) { app.open(Screen.Progress) }
+            }
+            if (h.oldHelper) ListRow("Update the helper on your PC", "Version $HELPER adds car photos, fuel and tyres", "") { app.tab = Tab.Pc }
             if (c != null) Habits(app, c)
             else coaching.error?.let {
                 val old = it == "Nothing here."
                 Message("Habits aren't available", if (old) "Update the helper on your PC to version 0.3.0 or newer." else it)
             }
-            ListRow("Live screen", "Lap time and gap to your best while you drive", "") { app.open(Screen.Live) }
             if (h.earlier.isNotEmpty()) {
                 T("Earlier sessions", 17, 600, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp))
                 h.earlier.forEachIndexed { i, s ->
@@ -95,7 +106,32 @@ fun HomeScreen(app: AppModel) {
 
 @Composable
 private fun SessionRowView(app: AppModel, s: SessionRow) =
-    ListRow(s.combo.trackName, "${s.combo.carName}, ${plural(s.laps, "lap")}", s.bestMs?.let(::lapTime) ?: "–") { app.open(Screen.Session(s.id)) }
+    ListRow(s.combo.trackName, "${s.combo.carName}, ${plural(s.laps, "lap")}", s.bestMs?.let(::lapTime) ?: "–",
+        lead = s.combo.outline?.let { { Outline(it, Modifier.size(44.dp)) } }) { app.open(Screen.Session(s.id)) }
+
+/** The latest session in three figures, leaving out what isn't known. */
+@Composable
+private fun Figures(h: Home) {
+    val s = h.last ?: return
+    val all = listOfNotNull(
+        if (h.typicalMs != null && s.bestMs != null) String.format(Locale.US, "+%.2f s", (h.typicalMs - s.bestMs) / 1000.0) to "Typical lap" else null,
+        h.cleanLaps?.let { "$it of ${s.laps}" to "Clean laps" },
+        h.fuelPerLap?.let { String.format(Locale.US, "%.1f L", it) to "Fuel a lap" },
+    )
+    if (all.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), Arrangement.SpaceBetween) {
+        for ((n, name) in all) Column { N(n, 26); T(name, 13, color = C.soft) }
+    }
+}
+
+@Composable
+private fun Tile(icon: String, title: String, detail: String, modifier: Modifier, onClick: () -> Unit) = Column(
+    modifier.clip(RoundedCornerShape(6.dp)).background(C.surface).clickable(role = Role.Button, onClick = onClick).padding(12.dp),
+) {
+    Glyph(icon)
+    Spacer(Modifier.height(8.dp))
+    T(title, 15, 600, lines = 1)
+    T(detail, 13, color = C.dim, lines = 1)
+}
 
 @Composable
 private fun GoalRow(app: AppModel, g: Goal, result: Coaching?) {
@@ -108,8 +144,9 @@ private fun GoalRow(app: AppModel, g: Goal, result: Coaching?) {
         if (g.lapId != null && g.cornerIndex != null) {
             val a = load(g) { app.analysis(g.lapId, null, false) }.reply?.value
             val c = a?.corners?.getOrNull(g.cornerIndex)
-            Box(Modifier.size(72.dp).clipToBounds().let { m ->
-                if (a == null || c == null) m else m.drawWithCache {
+            if (a == null) Outline(g.combo.outline, Modifier.size(72.dp).padding(8.dp), C.rule)
+            else Box(Modifier.size(72.dp).clipToBounds().let { m ->
+                if (c == null) m else m.drawWithCache {
                     val map = TrackMap(a, cornerRange(a, c), size, 8.dp.toPx(), 1.2.dp.toPx(), false)
                     onDrawBehind { drawTrack(map, a, C.rule, null, 2.5.dp.toPx(), 0f) }
                 }
@@ -215,27 +252,6 @@ fun SessionScreen(app: AppModel, at: Screen.Session) {
                     )
                     ListRow("Lap ${lap.n}", notes.joinToString(", "), lapTime(lap.timeMs), if (best) C.throttle else C.text,
                         lap.recordedId?.let { id -> { app.open(Screen.LapMap(id)) } })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun LapsScreen(app: AppModel) {
-    val l = load("laps") { app.get("laps?limit=200", ::parseLaps) }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Box(Modifier.heightIn(min = 64.dp).padding(horizontal = 20.dp), Alignment.CenterStart) { T("Recorded laps", 26, 600) }
-        SavedNote(l)
-        Loaded(l) { laps ->
-            if (laps.isEmpty()) Message("Nothing recorded yet", "Keep the helper running on your PC while you drive. Every full lap appears here with its driving line.")
-            val best = remember(laps) { laps.filter { it.cuts == 0 }.groupBy { it.combo }.mapValues { (_, v) -> v.minOf { it.timeMs } } }
-            LazyColumn {
-                items(laps, { it.id }) { lap ->
-                    ListRow(
-                        lap.combo.trackName, "${lap.combo.carName}, ${dayTime(lap.started)}" + if (lap.cuts > 0) ", track limits" else "",
-                        lapTime(lap.timeMs), if (lap.cuts == 0 && best[lap.combo] == lap.timeMs) C.throttle else C.text,
-                    ) { app.open(Screen.LapMap(lap.id)) }
                 }
             }
         }

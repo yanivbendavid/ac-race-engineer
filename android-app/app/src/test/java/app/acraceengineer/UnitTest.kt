@@ -55,6 +55,27 @@ class UnitTest {
         assertEquals("2,316 laps", plural(2316, "lap"))
     }
 
+    @Test fun helperVersions() {
+        for (v in listOf("0.4.0", "0.4.9", "0.3.12")) assertTrue(v, older(v, "0.5.0"))
+        for (v in listOf("0.5.0", "0.5.1", "0.10.0", "1.0")) assertFalse(v, older(v, "0.5.0"))
+    }
+
+    @Test fun lapsAreGroupedByDay() {
+        val combo = Combo("c", "t", "", "Car", "Track")
+        fun lap(id: Int, ms: Int, day: Int, cuts: Int = 0) = RecordedLap(id, combo, ms, cuts, day * 86_400_000L + 43_200_000, "Hotlap")
+        val d = lapDays(listOf(lap(5, 60500, 9), lap(4, 90000, 9), lap(3, 59000, 9, 1), lap(2, 60000, 9), lap(1, 61000, 3)))
+        assertEquals(listOf(listOf(5, 4, 3, 2), listOf(1)), d.map { x -> x.laps.map { it.id } })
+        assertEquals(.5, d[0].spreadS!!, 1e-9)   // without the cut lap and the slow one
+        assertNull(d[1].spreadS)
+        assertEquals(emptyList<LapDay>(), lapDays(emptyList()))
+    }
+
+    @Test fun smoothingKeepsEndsAndLength() {
+        assertEquals(listOf(1.0, 2.0, 3.0, 4.0, 5.0), smooth(listOf(1.0, 2.0, 3.0, 4.0, 5.0)))
+        assertEquals(listOf(0.0, 1.0, .6, 1.0, 0.0).size, smooth(listOf(0.0, 0.0, 3.0, 0.0, 0.0)).size)
+        assertEquals(.6, smooth(listOf(0.0, 0.0, 3.0, 0.0, 0.0))[2], 1e-9)
+    }
+
     @Test fun pedalRunsCoverTheLapWithoutGaps() {
         val runs = circle(0f).you.pedalRuns(0..199)
         assertEquals(listOf(Pedal.Throttle, Pedal.Brake, Pedal.Coast), runs.map { it.first })

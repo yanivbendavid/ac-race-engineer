@@ -2,17 +2,30 @@ package app.acraceengineer
 
 import android.app.Application
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
-const val OLD_HELPER = "Update the helper on your PC to version 0.4.0 or newer."
+/** The helper this app was made with. Older ones work, but lack the newest parts. */
+const val HELPER = "0.5.0"
+const val OLD_HELPER = "Update the helper on your PC to version $HELPER or newer."
+
+fun older(version: String, than: String): Boolean {
+    val (a, b) = listOf(version, than).map { v -> v.split(".").map { it.toIntOrNull() ?: 0 } }
+    return (0..2).map { a.getOrElse(it) { 0 }.compareTo(b.getOrElse(it) { 0 }) }.firstOrNull { it != 0 } == -1
+}
 
 enum class Tab { Home, Laps, Stats, Pc }
 
@@ -25,6 +38,7 @@ sealed interface Screen {
     data class Telemetry(val lapId: Int, val against: String? = null) : Screen
     data class PickLap(val lap: RecordedLap) : Screen
     data object PickCombo : Screen
+    data object Progress : Screen
 }
 
 class AppModel(app: Application) : AndroidViewModel(app) {
@@ -53,6 +67,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val t = client.pair(found, code, "${Build.MANUFACTURER} ${Build.MODEL}")
         client.forget()
         analyses.clear()
+        photos.clear()
         prefs.edit { putString("name", found.name).putString("host", found.host).putInt("port", found.port).putString("token", t) }
         token = t
         notice = null
@@ -65,6 +80,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         prefs.edit { clear() }
         client.forget()
         analyses.clear()
+        photos.clear()
         stack.clear()
         focus = null
         token = null
@@ -73,6 +89,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun <T> get(path: String, parse: (JSONObject) -> T): Reply<T> = guarded { p, t -> client.get(p, t, path, parse) }
+
+    /** Pictures of the cars shown so far; null for a car without one. */
+    val photos = HashMap<String, ImageBitmap?>()
+
+    suspend fun photo(car: String): ImageBitmap? {
+        if (car in photos) return photos[car]
+        val raw = try { guarded { p, t -> client.photo(p, t, car) } } catch (_: IOException) { return null }
+        return withContext(Dispatchers.Default) { raw?.let(::decode) }.also { photos[car] = it }
+    }
+
+    private fun decode(raw: ByteArray): ImageBitmap? {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
+        o.inSampleSize = generateSequence(1) { it * 2 }.first { maxOf(o.outWidth, o.outHeight) / it <= 1600 }
+        o.inJustDecodeBounds = false
+        return BitmapFactory.decodeByteArray(raw, 0, raw.size, o)?.asImageBitmap()
+    }
 
     private val analyses = LinkedHashMap<String, Reply<Analysis>>()
 

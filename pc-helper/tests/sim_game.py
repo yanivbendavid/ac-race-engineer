@@ -131,6 +131,11 @@ def to_blocks(d, packet, car="test_car", track="testring", layout=""):
     p.packetId = g.packetId = packet
     p.gas, p.brake, p.speedKmh, p.gear = d["gas"], d["brake"], d["speedKmh"], 4
     p.accG[0], p.accG[2] = d["lat"], d["lon"]
+    p.fuel = d.get("fuel", 0)
+    for k, a in (("tyre_c", p.tyreCoreTemperature), ("tyre_psi", p.wheelsPressure)):
+        for i, v in enumerate(d.get(k, ())):
+            a[i] = v
+    p.airTemp, p.roadTemp = d.get("air", 0), d.get("road", 0)
     p.numberOfTyresOut = d.get("tyres_out", 0)
     for k in ("status", "session", "completedLaps", "currentSectorIndex", "iLastTime", "iCurrentTime", "normalizedCarPosition"):
         setattr(g, k, d[k])

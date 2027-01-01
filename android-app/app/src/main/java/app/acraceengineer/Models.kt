@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /** What the PC helper sends, as plain classes. */
 
-data class Combo(val car: String, val track: String, val layout: String, val carName: String, val trackName: String)
+data class Combo(val car: String, val track: String, val layout: String, val carName: String, val trackName: String, val outline: List<Float>? = null)
 
 data class SessionRow(val id: String, val date: Long, val combo: Combo, val laps: Int, val bestMs: Int?)
 
@@ -13,7 +13,19 @@ data class Goal(val combo: Combo, val corner: String, val fix: String, val lossS
 
 data class Home(
     val last: SessionRow?, val previousBestMs: Int?, val reviewLapId: Int?, val goal: Goal?, val earlier: List<SessionRow>,
+    val cleanLaps: Int? = null, val typicalMs: Int? = null, val fuelPerLap: Double? = null, val oldHelper: Boolean = false,
 )
+
+data class CornerProgress(val corner: String, val index: Int, val changeS: Double, val trend: String, val times: List<Double>, val lapId: Int)
+
+/** How each corner changed from the oldest good laps to the newest, the most improved first. */
+data class Progress(
+    val combo: Combo?, val laps: Int = 0, val note: String? = null, val compared: Int = 0, val from: Long = 0, val to: Long = 0,
+    val corners: List<CornerProgress> = emptyList(),
+)
+
+/** Averages over a lap. Tyres are front left, front right, rear left, rear right. */
+data class CarState(val fuelUsed: Double?, val tyreC: List<Double>?, val tyrePsi: List<Double>?, val airC: Int?, val roadC: Int?)
 
 data class Habit(val corner: String, val cornerIndex: Int, val laps: Int, val of: Int, val lossS: Double, val fix: String, val lapId: Int)
 
@@ -26,19 +38,20 @@ data class Coaching(
 data class Live(
     val driving: Boolean, val trackName: String = "", val carName: String = "", val lap: Int = 0, val timeMs: Int = 0, val lastMs: Int? = null,
     val bestMs: Int? = null, val gapS: Double? = null, val inPit: Boolean = false, val goalCorner: String? = null, val goalFix: String? = null,
+    val fuelLaps: Double? = null, val fuel: Double? = null, val tyreC: List<Double>? = null, val tyrePsi: List<Double>? = null,
 )
 
 data class SessionLap(val part: String, val n: Int, val timeMs: Int, val cuts: Int, val recordedId: Int?)
 
 data class SessionDetail(val row: SessionRow, val laps: List<SessionLap>)
 
-data class RecordedLap(val id: Int, val combo: Combo, val timeMs: Int, val cuts: Int, val started: Long, val session: String)
+data class RecordedLap(val id: Int, val combo: Combo, val timeMs: Int, val cuts: Int, val started: Long, val session: String, val state: CarState? = null)
 
 data class Driven(val combo: Combo, val laps: Int, val recorded: Int, val last: Long, val bestMs: Int?)
 
 data class Status(
     val sessions: Int, val tracksWithLine: Int, val recordedLaps: Int, val driving: Boolean,
-    val gameFound: Boolean, val managerFound: Boolean,
+    val gameFound: Boolean, val managerFound: Boolean, val version: String,
 )
 
 data class Trend(val date: Long, val bestMs: Int)
@@ -75,6 +88,8 @@ class Analysis(
 }
 
 private fun JSONObject.int(k: String): Int? = if (isNull(k)) null else getInt(k)
+private fun JSONObject.num(k: String): Double? = if (isNull(k)) null else getDouble(k)
+private fun JSONObject.nums(k: String): List<Double>? = optJSONArray(k)?.let { a -> List(a.length(), a::getDouble) }
 private fun JSONObject.obj(k: String): JSONObject? = if (isNull(k)) null else getJSONObject(k)
 private fun JSONObject.date(k: String) = (getDouble(k) * 1000).toLong()
 private fun <T> JSONArray.map(f: (JSONObject) -> T): List<T> = (0 until length()).map { f(getJSONObject(it)) }
@@ -82,12 +97,14 @@ private fun JSONArray.floats() = FloatArray(length()) { getDouble(it).toFloat() 
 
 private fun JSONObject.combo() = Combo(
     getString("car"), getString("track"), getString("layout"), getString("car_name"), getString("track_name"),
+    optJSONArray("outline")?.floats()?.toList(),
 )
 
 private fun JSONObject.sessionRow() = SessionRow(getString("id"), date("date"), combo(), getInt("laps"), int("best_ms"))
 
 private fun JSONObject.recordedLap() = RecordedLap(
     getInt("id"), combo(), getInt("time_ms"), getInt("cuts"), date("started"), getString("session_name"),
+    obj("state")?.let { CarState(it.num("fuel_used"), it.nums("tyre_c"), it.nums("tyre_psi"), it.int("air_c"), it.int("road_c")) },
 )
 
 fun parseHome(o: JSONObject): Home {
@@ -98,6 +115,7 @@ fun parseHome(o: JSONObject): Home {
             Goal(it.combo(), it.getString("corner"), it.getString("fix"), it.getDouble("loss_s"), it.int("lap_id"), it.int("corner_index"))
         },
         o.getJSONArray("earlier").map { it.sessionRow() },
+        last?.int("clean_laps"), last?.int("typical_ms"), last?.num("fuel_per_lap"), last != null && !last.has("clean_laps"),
     )
 }
 
@@ -124,6 +142,7 @@ fun parseLive(o: JSONObject): Live {
     return Live(
         true, o.getString("track_name"), o.getString("car_name"), o.getInt("lap"), o.getInt("time_ms"), o.int("last_ms"), o.int("best_ms"),
         if (o.isNull("gap_s")) null else o.getDouble("gap_s"), o.getBoolean("in_pit"), goal?.getString("corner"), goal?.getString("fix"),
+        o.num("fuel_laps"), o.num("fuel"), o.nums("tyre_c"), o.nums("tyre_psi"),
     )
 }
 
@@ -139,11 +158,20 @@ fun parseSession(o: JSONObject) = SessionDetail(
 fun parseCombos(o: JSONObject) =
     o.getJSONArray("combos").map { Driven(it.combo(), it.getInt("laps"), it.getInt("recorded"), it.date("last"), it.int("best_ms")) }
 
+fun parseProgress(o: JSONObject): Progress {
+    val f = o.obj("focus") ?: return Progress(null)
+    val corners = f.getJSONArray("corners").map {
+        CornerProgress(it.getString("corner"), it.getInt("corner_index"), it.getDouble("change_s"), it.getString("trend"), it.nums("times_s")!!, it.getInt("lap_id"))
+    }
+    if (!f.isNull("note") || corners.isEmpty()) return Progress(f.combo(), f.getInt("laps"), f.optString("note"))
+    return Progress(f.combo(), f.getInt("laps"), null, f.getInt("compared"), f.date("from"), f.date("to"), corners)
+}
+
 fun parseLaps(o: JSONObject) = o.getJSONArray("laps").map { it.recordedLap() }
 
 fun parseStatus(o: JSONObject) = Status(
     o.getInt("sessions"), o.getInt("tracks_with_ideal_line"), o.getInt("recorded_laps"), o.getBoolean("driving"),
-    o.getBoolean("game_found"), o.getBoolean("content_manager_found"),
+    o.getBoolean("game_found"), o.getBoolean("content_manager_found"), o.getString("version"),
 )
 
 fun parseStats(o: JSONObject) = Stats(

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -190,7 +191,24 @@ private fun Results(app: AppModel, at: Screen.LapMap, a: Analysis) = Column(
             Box(Modifier.width(62.dp), Alignment.CenterEnd) { N(gap(c.lossS), 22, C.gap(c.lossS)) }
         }
     }
+    a.lap.state?.let { CarOnLap(it) }
     Spacer(Modifier.height(12.dp))
+}
+
+@Composable
+private fun CarOnLap(s: CarState) {
+    val facts = listOfNotNull(
+        s.fuelUsed?.let { "Fuel used" to String.format(Locale.US, "%.2f L", it) },
+        s.airC?.let { "Air" to "$it °C" }, s.roadC?.let { "Road" to "$it °C" },
+    )
+    if (facts.isEmpty() && s.tyreC == null) return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp)) {
+        T("The car on this lap", 17, 600)
+        s.tyreC?.let { Tyres(it, s.tyrePsi); T("Average over the lap, front tyres at the top", 13, color = C.dim) }
+        if (facts.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(32.dp)) {
+            for ((name, v) in facts) Column { N(v, 24); T(name, 13, color = C.soft) }
+        }
+    }
 }
 
 @Composable

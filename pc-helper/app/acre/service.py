@@ -1,4 +1,5 @@
 """Everything the phone can ask for, independent of HTTP."""
+import json
 import threading
 import time
 from collections import OrderedDict, defaultdict
@@ -9,6 +10,7 @@ from .shm import SESSION_NAMES
 
 GRIP_LAPS = 5
 RECENT_LAPS = 10
+PROGRESS_LAPS, PROGRESS_LEAST = 30, 6
 SLOW = 1.10   # laps slower than this times the best were not pushed
 
 
@@ -21,15 +23,26 @@ class Service:
         self.store, self.content, self.sessions, self.recorder = store, content, sessions, recorder
         self.lock = threading.Lock()   # one analysis at a time; results are cached
         self.lines, self.ideals, self.reports = {}, {}, OrderedDict()
-        self.traces, self.pace = OrderedDict(), None
+        self.traces, self.pace, self.progressed = OrderedDict(), None, (None, None)
 
     # -- names
     def _named(self, d):
         return {**d, "car_name": self.content.car_name(d["car"]),
+                "outline": self.content.outline(d["track"], d["layout"]),
                 "track_name": self.content.track_name(d["track"], d["layout"])}
 
     def _lap(self, l):
-        return {**self._named(l), "session_name": SESSION_NAMES.get(l["session"], "Session")}
+        out = self._named(l)
+        del out["outline"]   # a list of laps would repeat it on every row
+        return {**out, "state": json.loads(l["state"]) if l["state"] else None,
+                "session_name": SESSION_NAMES.get(l["session"], "Session")}
+
+    def photo(self, car):
+        skin = next((s["skin"] for s in self.sessions.all() if s["car"] == car), "")
+        raw = self.content.car_photo(car, skin)
+        if not raw:
+            raise NotFound("The game has no picture of this car.")
+        return raw
 
     # -- lists
     def status(self):
@@ -130,23 +143,69 @@ class Service:
             raise AnalysisError("None of these laps can be compared with the ideal line.")
         return LapSet(line, ideal, traces, self.content.sections(*combo[1:]))
 
-    def _pushed(self, combo, since=0.0):
+    def _pushed(self, combo, since=0.0, keep=RECENT_LAPS):
         """(best clean lap, recent clean laps at a proper pace), newest first."""
         top = self.store.quickest(combo)
         if not top or top[0]["cuts"]:
             return None, []
         rows = [l for l in self.store.laps(combo, 200)
                 if not l["cuts"] and l["time_ms"] <= top[0]["time_ms"] * SLOW and l["started"] > since]
-        return top[0], rows[:RECENT_LAPS]
+        return top[0], rows[:keep]
+
+    def _latest(self):
+        """The car and track of the latest session, or of the latest lap."""
+        src = (self.sessions.all() or self.store.laps(limit=1) or [None])[0]
+        return src and (src["car"], src["track"], src["layout"])
+
+    def progress(self, combo=None):
+        """How the time in each corner changed from the oldest good laps to the newest."""
+        combo = combo or self._latest()
+        if not combo:
+            return {"focus": None}
+        f = self._named(dict(zip(("car", "track", "layout"), combo))) | {"laps": 0, "corners": [], "note": None}
+        _, rows = self._pushed(combo, keep=200)
+        rows.reverse()
+        f["laps"] = len(rows)
+        if len(rows) < PROGRESS_LEAST:
+            f["note"] = f"Drive {PROGRESS_LEAST} clean laps here with the helper running to see your progress."
+            return {"focus": f}
+        if len(rows) > PROGRESS_LAPS:   # always the oldest and newest five, and an even spread between
+            mid, k = rows[5:-5], PROGRESS_LAPS - 10
+            rows = rows[:5] + [mid[i * len(mid) // k] for i in range(k)] + rows[-5:]
+        key = (combo, tuple(l["id"] for l in rows))
+        with self.lock:
+            if self.progressed[0] != key:
+                try:
+                    s = self._lap_set(combo, rows)
+                except AnalysisError as e:
+                    return {"focus": f | {"note": str(e)}}
+                used = [l for l in rows if l["id"] in s.times]
+                if len(used) < PROGRESS_LEAST:
+                    return {"focus": f | {"note": "Too few of your laps here can be compared."}}
+                self.progressed = (key, self._changes(s, used))
+        return {"focus": f | self.progressed[1]}
+
+    @staticmethod
+    def _changes(s, used):
+        n, corners = min(5, len(used) // 2), []
+        for k, name in enumerate(s.names):
+            t = [s.times[l["id"]][k] for l in used]
+            a, b = _median(t[:n]), _median(t[-n:])
+            # Smaller than the usual difference between your laps is not a change.
+            spread = max(_median([abs(x - m) for x in g]) for g, m in ((t[:n], a), (t[-n:], b)))
+            d = b - a
+            corners.append({"corner": name, "corner_index": k, "change_s": round(d, 3),
+                            "trend": "same" if abs(d) < max(.03, spread) else "quicker" if d < 0 else "slower",
+                            "times_s": [round(x, 3) for x in t], "lap_id": used[-1]["id"]})
+        return {"compared": n, "from": used[0]["started"], "to": used[-1]["started"],
+                "corners": sorted(corners, key=lambda c: c["change_s"])}
 
     def coach(self, combo=None):
         """What several laps have in common, and whether the goal worked. Follows the latest session by default."""
-        rows, laps = self.sessions.all(), self.store.laps(limit=1)
-        src = dict(zip(("car", "track", "layout"), combo)) if combo else rows[0] if rows else laps[0] if laps else None
         out = {"focus": None, "goal_result": self._goal_result()}
-        if not src:
+        combo = combo or self._latest()
+        if not combo:
             return out
-        combo = (src["car"], src["track"], src["layout"])
         f = out["focus"] = self._named(dict(zip(("car", "track", "layout"), combo))) | {
             "laps_used": 0, "habits": [], "best_ms": None, "best_corners_ms": None, "note": None}
         best, recent = self._pushed(combo)
@@ -234,11 +293,23 @@ class Service:
             top = ([l for l in self.store.laps(combo, 5000) if l["time_ms"] == best]
                    or self.store.quickest(combo))
             out["last"] = self._summary(s) | {"previous_best_ms": old,
-                                              "review_lap_id": top[0]["id"] if top else None}
+                                              "review_lap_id": top[0]["id"] if top else None} | self._form(s, combo)
         g = self.store.goal()
         if g:
             out["goal"] = self._named(g)
         return out
+
+    def _form(self, s, combo):
+        laps = cm.session_laps(s)
+        clean = [l["time_ms"] for l in laps if not l["cuts"]]
+        pushed = [t for t in clean if t <= min(clean) * SLOW]
+        return {"clean_laps": len(clean), "typical_ms": round(_median(pushed)) if len(pushed) > 2 else None,
+                "fuel_per_lap": self._fuel_per_lap(combo)}
+
+    def _fuel_per_lap(self, combo):
+        used = [json.loads(l["state"])["fuel_used"] for l in self.store.laps(combo, 5) if l["state"]]
+        used = [u for u in used if u]
+        return round(_median(used), 2) if used else None
 
     def set_goal(self, lap_id, corner_index):
         r = self.analyse(lap_id)
@@ -319,9 +390,14 @@ class Service:
             gap = round(f.t_ms / 1000 - _interp(p[2], p[3], f.pos), 2)
             if abs(gap) > 60:
                 gap = None
+        per_lap = self._fuel_per_lap(combo)
         mine = g and (g["car"], g["track"], g["layout"]) == combo
+        names = self._named(dict(zip(("car", "track", "layout"), combo)))
+        del names["outline"]
         return {"driving": True, "lap": f.laps + 1, "time_ms": f.t_ms, "last_ms": f.last_ms or None,
                 "in_pit": f.in_pit, "kmh": round(f.speed * 3.6), "gear": f.gear, "gap_s": gap,
                 "best_ms": p[1] if p else None,
-                "goal": {"corner": g["corner"], "fix": g["fix"]} if mine else None} | self._named(
-                    dict(zip(("car", "track", "layout"), combo)))
+                "fuel_laps": round(f.fuel / per_lap, 1) if per_lap else None, "fuel": round(f.fuel, 1) or None,
+                "tyre_c": [round(t) for t in f.tyre_c] if any(f.tyre_c) else None,
+                "tyre_psi": [round(t, 1) for t in f.tyre_psi] if any(f.tyre_psi) else None,
+                "goal": {"corner": g["corner"], "fix": g["fix"]} if mine else None} | names

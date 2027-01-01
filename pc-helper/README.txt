@@ -39,6 +39,8 @@ WHAT IS RECORDED
 Full laps only. Out laps, laps through the pits and restarted laps are
 skipped. Laps with all four wheels off the track are marked.
 Older Content Manager sessions have lap times but no driving line.
+Since version 0.5.0 each lap also keeps its fuel use, average tyre temperatures
+and pressures, and the air and road temperature. Earlier laps lack these.
 
 THE IDEAL LAP
 The line comes from the track's own files. Its speed is an estimate,
